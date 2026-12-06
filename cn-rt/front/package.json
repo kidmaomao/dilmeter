@@ -33,6 +33,7 @@
     "verify:debuff-alert": "node scripts/verify-debuff-alert.ts",
     "verify:local-player-privacy": "node scripts/verify-local-player-privacy.ts",
     "verify:socket-url": "node scripts/verify-socket-url.ts",
+    "verify:boss-skill-reminders": "node scripts/verify-boss-skill-reminders.mjs",
     "verify:boss-mechanic-alert": "node scripts/verify-boss-mechanic-alert.ts",
     "verify:effect-timer": "node scripts/verify-effect-timer.ts",
     "verify:ui-color-theme": "node scripts/verify-ui-color-theme.ts",

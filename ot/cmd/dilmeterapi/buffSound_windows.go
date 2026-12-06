@@ -105,6 +105,8 @@ func playBuffSoundOnChannel(kind string, volume int, bossChannel bool, customSou
 		filename = "boss-miel-orb.wav"
 	case "boss-miel-green-curtain":
 		filename = "boss-miel-green-curtain-xiaoxiao.mp3"
+	case "boss-miel-laser-1", "boss-miel-laser-2":
+		filename = kind + ".mp3"
 	case "boss-miel-laser":
 		filename = "boss-miel-laser.wav"
 	case "custom":
@@ -239,11 +241,14 @@ func isMCIErrorCode(err error, code uintptr) bool {
 }
 
 func extractBuffSound(filename string, volume int) (string, error) {
+	dataManagementMu.Lock()
+	defer dataManagementMu.Unlock()
 	cacheKey := fmt.Sprintf("%s:%d", filename, volume)
 	buffSoundExtractedMu.Lock()
 	if cached := buffSoundExtractedPaths[cacheKey]; cached != "" {
 		if _, err := os.Stat(cached); err == nil {
 			buffSoundExtractedMu.Unlock()
+			sessionAudioPaths.Store(strings.ToLower(filepath.Clean(cached)), true)
 			return cached, nil
 		}
 	}
@@ -270,6 +275,7 @@ func extractBuffSound(filename string, volume int) (string, error) {
 	}
 	buffSoundExtractedMu.Lock()
 	buffSoundExtractedPaths[cacheKey] = path
+	sessionAudioPaths.Store(strings.ToLower(filepath.Clean(path)), true)
 	buffSoundExtractedMu.Unlock()
 	return path, nil
 }

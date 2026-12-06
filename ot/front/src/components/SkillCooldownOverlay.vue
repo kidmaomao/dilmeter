@@ -132,12 +132,16 @@
                 :key="mechanic.label ? mechanic.key : `${mechanic.key}-${mechanic.generation}`"
                 class="boss-mechanic-overlay-item"
                 :data-burst="Boolean(mechanic.label)"
+                :data-laser-hits="mechanic.laserHits"
                 :data-quiet="Boolean(mechanic.passiveStyle || mechanic.key === 'brontas-rocks' || mechanic.key === 'perlon-tornado')"
                 :class="mechanicAlertClass(mechanic)"
                 :style="mechanicPositionStyle(mechanic)"
                 :title="$ui(mechanic.name)"
             >
-                <BurstReminderPopup v-if="mechanic.label" :item="mechanic" :now-ms="nowMs" :translate="$ui" />
+                <div v-if="mechanic.reminderText" class="boss-skill-card">
+                    <small>{{ mechanic.skillName }}</small><strong>{{ mechanic.name }}</strong><span>{{ mechanic.reminderText }}</span>
+                </div>
+                <BurstReminderPopup v-else-if="mechanic.label" :item="mechanic" :now-ms="nowMs" :translate="$ui" />
                 <BrontasGuideOverlay v-else-if="mechanic.brontasGuide" :view="mechanic.brontasGuide" :rocks="mechanic.rocks || []" :now-ms="nowMs" :preview="Boolean(mechanic.previewExpiresAtMs)" :translate="$ui" />
                 <div v-else-if="mechanic.key === 'brontas-rocks'" class="brontas-rock-card">
                     <strong>{{ $ui("二王落石") }} · <template v-if="mechanic.rocks?.length">{{ mechanic.rocks.length }}{{ $ui(" 处") }}</template><template v-else>{{ $ui("等待落点") }}</template></strong>
@@ -734,9 +738,16 @@ html.skill-overlay-page .v-application,
     overflow: hidden !important;
     background: transparent !important;
 }
+.boss-mechanic-overlay-item[data-laser-hits="2"] .boss-mechanic-card { border-color: #5fbeff; background: rgba(5,24,55,.92); box-shadow: 0 0 18px #2d87ff99; }
+.boss-mechanic-overlay-item[data-laser-hits="2"] .boss-mechanic-progress { background: #5fbeff; }
 </style>
 
 <style scoped>
+.boss-skill-card { width:118px; height:118px; box-sizing:border-box; display:flex; flex-direction:column; justify-content:space-between; align-items:center; padding:8px 6px; text-align:center; color:#fff; background:rgba(24,13,8,.9); border:2px solid #ffcf69; border-radius:8px; transform:scale(var(--boss-mechanic-scale)); transform-origin:top left; }
+.boss-skill-card small { color:#ffcf69; font-size:10px; line-height:1.2; max-height:24px; overflow:hidden; }
+.boss-mechanic-overlay-item .boss-skill-card strong { margin:0; align-self:auto; font-size:17px; line-height:1.2; letter-spacing:normal; -webkit-text-stroke:0; text-shadow:none; filter:none; overflow-wrap:anywhere; }
+.boss-skill-card span { font-size:11px; }
+
 .skill-overlay-root {
     position: relative;
     box-sizing: border-box;

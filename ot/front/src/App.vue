@@ -36,6 +36,7 @@
                 </v-toolbar-title>
                 <div class="app-toolbar-controls">
                 <AuthorNoticeButton :translate="$ui" />
+                <button v-if="!isStandalone" type="button" class="update-check-button" @click="dataManagerOpen = true">数据管理</button>
                 <LanguageResourceSettings @loaded="resourceLoadError = ''" />
                 <button v-if="!isStandalone" type="button" class="update-check-button" :class="{ available: updateInfo?.available }" :disabled="updatePending" @click="checkForUpdate(true)">
                     <v-icon :icon="updateInfo?.available ? 'mdi-download-circle' : 'mdi-update'" size="14" />
@@ -242,7 +243,7 @@
                 </v-card>
             </v-dialog>
 
-            <LogCleanupDialog v-if="!isStandalone && !isDesignPreview" />
+            <LogCleanupDialog v-if="!isStandalone && !isDesignPreview" v-model="dataManagerOpen" />
 
 
 
@@ -435,6 +436,7 @@ export default defineComponent({
         const isRecordReplay = ref(false);
         const loadedRecordName = ref("");
         const recordBrowserOpen = ref(false);
+        const dataManagerOpen = ref(false);
         const serverDialogOpen = ref(false);
         const serverNetworkInput = ref(defaultServerNetwork);
         const serverPortsInput = ref(defaultServerPorts.join(", "));
@@ -1311,6 +1313,7 @@ export default defineComponent({
             isRecordReplay,
             loadedRecordName,
             recordBrowserOpen,
+            dataManagerOpen,
             serverDialogOpen,
             serverNetworkInput,
             serverPortsInput,

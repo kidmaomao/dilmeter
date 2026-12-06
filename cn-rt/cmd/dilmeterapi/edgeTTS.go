@@ -12,9 +12,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
+
+var edgeTTSVoicePattern = regexp.MustCompile(`^[a-z]{2,3}-[A-Z]{2}-[A-Za-z][A-Za-z0-9-]{0,100}Neural$`)
 
 const edgeTTSVoice = "zh-CN-XiaoxiaoNeural"
 const edgeTTSProbeScript = `import json, sys
@@ -30,21 +33,22 @@ print(json.dumps(result))
 const edgeTTSSynthesisScript = `import asyncio, json, sys
 import edge_tts
 request = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-asyncio.run(edge_tts.Communicate(text=request["text"], voice="zh-CN-XiaoxiaoNeural", rate="{:+d}%".format(request["rate"] * 10)).save(request["output"]))
+asyncio.run(edge_tts.Communicate(text=request["text"], voice=request["voice"], rate="{:+d}%".format(request["rate"] * 10)).save(request["output"]))
 `
 
 type edgeTTSDependencyStatus struct {
-	Ready           bool   `json:"ready"`
-	PythonAvailable bool   `json:"pythonAvailable"`
-	EdgeTTSVersion  string `json:"edgeTtsVersion,omitempty"`
-	Source          string `json:"source,omitempty"`
-	Message         string `json:"message"`
-	ApplicationDir  string `json:"applicationDir"`
-	AddonPresent    bool   `json:"addonPresent"`
+	Voices          []localTTSVoice `json:"voices"`
+	Ready           bool            `json:"ready"`
+	PythonAvailable bool            `json:"pythonAvailable"`
+	EdgeTTSVersion  string          `json:"edgeTtsVersion,omitempty"`
+	Source          string          `json:"source,omitempty"`
+	Message         string          `json:"message"`
+	ApplicationDir  string          `json:"applicationDir"`
+	AddonPresent    bool            `json:"addonPresent"`
 }
 
 func edgeTTSLocation() edgeTTSDependencyStatus {
-	status := edgeTTSDependencyStatus{}
+	status := edgeTTSDependencyStatus{Voices: edgeTTSDefaultVoices}
 	if executable, err := edgeTTSApplicationExecutable(); err == nil && filepath.IsAbs(executable) {
 		status.ApplicationDir = filepath.Dir(executable)
 		info, err := os.Stat(filepath.Join(status.ApplicationDir, "addons", "edge-tts", "python", "python.exe"))
@@ -112,7 +116,8 @@ func detectEdgeTTS(ctx context.Context) (edgeTTSCommand, edgeTTSDependencyStatus
 			candidate.Executable, candidate.Arguments = probe.Executable, nil
 			probe.Source = candidate.Source
 			probe.ApplicationDir, probe.AddonPresent = status.ApplicationDir, status.AddonPresent
-			probe.Message = "已安装，可以制作晓晓语音"
+			probe.Voices = edgeTTSDefaultVoices
+			probe.Message = "已安装，可以选择音色制作语音"
 			return candidate, probe.edgeTTSDependencyStatus
 		}
 	}
@@ -134,6 +139,17 @@ func handleEdgeTTS(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
+		if r.URL.Query().Get("check") == "voices" {
+			ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+			defer cancel()
+			voices, err := fetchEdgeTTSVoices(ctx)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"voices": voices})
+			return
+		}
 		if r.URL.Query().Get("check") == "location" {
 			_ = json.NewEncoder(w).Encode(edgeTTSLocation())
 			return
@@ -151,6 +167,14 @@ func handleEdgeTTS(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "语音制作请求无效", http.StatusBadRequest)
 			return
 		}
+		request.Voice = strings.TrimSpace(request.Voice)
+		if request.Voice == "" {
+			request.Voice = edgeTTSVoice
+		}
+		if !edgeTTSVoicePattern.MatchString(request.Voice) {
+			http.Error(w, "请选择有效的 Edge 音色", http.StatusBadRequest)
+			return
+		}
 		request.Text = sanitizeLocalTTSText(request.Text)
 		if length := len([]rune(request.Text)); length == 0 || length > maxLocalTTSTextRunes {
 			http.Error(w, "请输入 1–120 个字符的提醒文字", http.StatusBadRequest)
@@ -162,14 +186,14 @@ func handleEdgeTTS(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 		defer cancel()
-		data, err := synthesizeEdgeTTS(ctx, request.Text, request.Rate)
+		data, err := synthesizeEdgeTTS(ctx, request.Text, request.Rate, request.Voice)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
 		extension, valid := detectCustomAudioExtension(data)
 		if !valid || extension != ".mp3" || len(data) > maxCustomAudioBytes {
-			http.Error(w, "晓晓服务未返回有效 MP3，请稍后重试", http.StatusBadGateway)
+			http.Error(w, "Edge 语音服务未返回有效 MP3，请稍后重试", http.StatusBadGateway)
 			return
 		}
 		digest := sha256.Sum256(data)
@@ -179,7 +203,7 @@ func handleEdgeTTS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := writeCustomAudioFile(filepath.Join(customAudioDir(), soundID+".mp3"), data); err != nil {
-			http.Error(w, "保存晓晓语音失败", http.StatusInternalServerError)
+			http.Error(w, "保存 Edge 语音失败", http.StatusInternalServerError)
 			return
 		}
 		name := []rune(request.Text)
@@ -187,14 +211,14 @@ func handleEdgeTTS(w http.ResponseWriter, r *http.Request) {
 			name = append(name[:18], '…')
 		}
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(localTTSResponse{SoundID: soundID, DisplayName: "晓晓-" + string(name) + ".mp3", Voice: edgeTTSVoice})
+		_ = json.NewEncoder(w).Encode(localTTSResponse{SoundID: soundID, DisplayName: edgeTTSVoiceLabel(request.Voice) + "-" + string(name) + ".mp3", Voice: request.Voice})
 	default:
 		w.Header().Set("Allow", "GET, POST")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
 }
 
-func generateEdgeTTS(ctx context.Context, text string, rate int) ([]byte, error) {
+func generateEdgeTTS(ctx context.Context, text string, rate int, voice string) ([]byte, error) {
 	python, status := detectEdgeTTS(ctx)
 	if !status.Ready {
 		return nil, errors.New(status.Message)
@@ -205,18 +229,18 @@ func generateEdgeTTS(ctx context.Context, text string, rate int) ([]byte, error)
 	}
 	defer os.RemoveAll(directory)
 	outputPath := filepath.Join(directory, "speech.mp3")
-	input, _ := json.Marshal(map[string]any{"text": text, "rate": rate, "output": outputPath})
+	input, _ := json.Marshal(map[string]any{"text": text, "rate": rate, "voice": voice, "output": outputPath})
 	command := python.command(ctx, edgeTTSSynthesisScript)
 	command.Stdin = bytes.NewReader(input)
 	if err := command.Run(); err != nil {
 		if ctx.Err() != nil {
-			return nil, errors.New("晓晓语音生成超时或已取消，请检查网络后重试")
+			return nil, errors.New("Edge 语音生成超时或已取消，请检查网络后重试")
 		}
-		return nil, errors.New("晓晓在线语音生成失败：请检查网络和系统时间，更新语音附加包或 edge-tts 后重试；也可切换 Windows 本地语音")
+		return nil, errors.New("Edge 在线语音生成失败：请检查网络和系统时间，更新语音附加包或 edge-tts 后重试；也可切换 Windows 本地语音")
 	}
 	data, err := readLimitedTTSWave(outputPath) // size-bounded reader; format checked by handler
 	if err != nil {
-		return nil, fmt.Errorf("读取晓晓语音失败：%s", strings.TrimSpace(err.Error()))
+		return nil, fmt.Errorf("读取 Edge 语音失败：%s", strings.TrimSpace(err.Error()))
 	}
 	return data, nil
 }

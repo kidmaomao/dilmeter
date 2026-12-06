@@ -149,6 +149,11 @@ func applyNativeReminderPosition(settings *nativeReminderSettings, update native
 	case "aim":
 		settings.SkillCooldowns.AimReminder.X, settings.SkillCooldowns.AimReminder.Y = x, y
 	case "mechanic":
+		if rule, ok := settings.BossMechanics.SkillRules[update.ID]; ok {
+			rule.X, rule.Y = x, y
+			settings.BossMechanics.SkillRules[update.ID] = rule
+			return true
+		}
 		if update.ID == brontasRockKey {
 			settings.BossMechanics.BrontasRocks.X, settings.BossMechanics.BrontasRocks.Y = x, y
 			return true

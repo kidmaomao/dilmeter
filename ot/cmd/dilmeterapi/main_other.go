@@ -15,6 +15,11 @@ import (
 )
 
 func main2(ctx context.Context) {
+	if err := prepareDataStorage(); err != nil {
+		messagebox(err.Error())
+		return
+	}
+	initializeApplicationLog()
 	mode := ""
 	if len(os.Args) > 1 {
 		mode = os.Args[1]

@@ -40,6 +40,7 @@
                 </div>
                 <div class="app-toolbar-controls">
                 <AuthorNoticeButton />
+                <button v-if="!isStandalone" type="button" class="update-check-button" @click="dataManagerOpen = true">数据管理</button>
                 <button v-if="!isStandalone" type="button" class="update-check-button" :class="{ available: updateInfo?.available }" :disabled="updatePending" @click="checkForUpdate(true)">
                     <v-icon :icon="updateInfo?.available ? 'mdi-download-circle' : 'mdi-update'" size="14" />
                     {{ updateInfo?.available ? `发现 v${updateInfo.latestVersion}` : "检查更新" }}
@@ -217,7 +218,7 @@
                 :load-record="loadText"
             />
 
-            <LogCleanupDialog v-if="!isStandalone && !isDesignPreview" />
+            <LogCleanupDialog v-if="!isStandalone && !isDesignPreview" v-model="dataManagerOpen" />
 
 
 
@@ -412,6 +413,7 @@ export default defineComponent({
         const isRecordReplay = ref(false);
         const loadedRecordName = ref("");
         const recordBrowserOpen = ref(false);
+        const dataManagerOpen = ref(false);
         const selectedGameServer = ref("irusha");
         const savedGameServer = ref("irusha");
         const acceleratorMode = ref(false);
@@ -1303,6 +1305,7 @@ export default defineComponent({
             isRecordReplay,
             loadedRecordName,
             recordBrowserOpen,
+            dataManagerOpen,
             selectedGameServer,
             acceleratorMode,
             gameServerOptions,

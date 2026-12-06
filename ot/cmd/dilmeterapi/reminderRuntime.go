@@ -145,6 +145,7 @@ type nativeSkillCooldownRule struct {
 }
 
 type nativeBossMechanicSettings struct {
+	SkillRules                map[string]nativeBossSkillRule    `json:"skillRules"`
 	PerlonHealth              nativePerlonHealthSettings        `json:"perlonHealth"`
 	BrontasRocks              nativeBrontasRockSettings         `json:"brontasRocks"`
 	AncientGiantHealthEnabled bool                              `json:"ancientGiantHealthEnabled"`
@@ -283,6 +284,8 @@ type nativeMagnumAimRuntime struct {
 }
 
 type nativeBossMechanicRuntime struct {
+	LaserHits              uint8
+	LaserFirstAtMs         int64
 	Passive                bool
 	TimingUnknown          bool
 	Key                    string
@@ -317,26 +320,28 @@ type nativeEffectTimerRuntime struct {
 }
 
 type nativeReminderRuntime struct {
-	perlon            nativePerlonRuntime
-	brontasRocks      map[string]nativeBrontasRock
-	brontasGuide      brontasGuideFrame
-	brontasGuideCh    chan brontasGuideFrame
-	brontasLiveRays   nativeBrontasLiveRays
-	brontasPosition   nativeBrontasPosition
-	brontasRockPhases map[string]nativeBrontasRockPhase
-	partyLocalID      string
-	partySkills       map[string]map[uint16]*partySkillObservation
-	ctx               context.Context
-	settingsCh        chan nativeReminderSettings
-	positionCh        chan nativeReminderPositionUpdate
-	eventsCh          chan []event.IEvent
-	settingsMu        sync.RWMutex
-	settings          nativeReminderSettings
-	entities          map[string]*nativeReminderEntity
-	localID           string
-	selectedTargetID  string
-	activeBossID      string
-	preferredBossID   string
+	bossSkills         bossSkillRuntime
+	bossSkillPreviewCh chan bossSkillPreviewRequest
+	perlon             nativePerlonRuntime
+	brontasRocks       map[string]nativeBrontasRock
+	brontasGuide       brontasGuideFrame
+	brontasGuideCh     chan brontasGuideFrame
+	brontasLiveRays    nativeBrontasLiveRays
+	brontasPosition    nativeBrontasPosition
+	brontasRockPhases  map[string]nativeBrontasRockPhase
+	partyLocalID       string
+	partySkills        map[string]map[uint16]*partySkillObservation
+	ctx                context.Context
+	settingsCh         chan nativeReminderSettings
+	positionCh         chan nativeReminderPositionUpdate
+	eventsCh           chan []event.IEvent
+	settingsMu         sync.RWMutex
+	settings           nativeReminderSettings
+	entities           map[string]*nativeReminderEntity
+	localID            string
+	selectedTargetID   string
+	activeBossID       string
+	preferredBossID    string
 
 	announcedBuffSounds     map[string]struct{}
 	lastBuffSoundExpiryMs   map[uint32]int64
@@ -383,6 +388,7 @@ var stackCountPattern = regexp.MustCompile(`(?i)(?:^|[^A-Z0-9_])MCSTCT\s*:\s*\d+
 
 func startNativeReminderRuntime(ctx context.Context, publisher *eventPublisher) *nativeReminderRuntime {
 	runtime := &nativeReminderRuntime{
+		bossSkillPreviewCh:     make(chan bossSkillPreviewRequest, 8),
 		ctx:                    ctx,
 		brontasGuideCh:         make(chan brontasGuideFrame, 4),
 		settingsCh:             make(chan nativeReminderSettings, 4),
@@ -437,7 +443,11 @@ func (runtime *nativeReminderRuntime) loop() {
 			setNativeReminderOverlaysLocked(nativeReminderSettingsLocked(runtime.settings))
 			runtime.resetSettingsDependentState()
 			runtime.evaluate(time.Now())
+		case preview := <-runtime.bossSkillPreviewCh:
+			runtime.previewBossSkill(preview, time.Now())
+			runtime.evaluate(time.Now())
 		case position := <-runtime.positionCh:
+			runtime.moveBossSkillPreview(position)
 			runtime.settingsMu.Lock()
 			changed := applyNativeReminderPosition(&runtime.settings, position)
 			settings := runtime.settings
@@ -492,6 +502,7 @@ func (runtime *nativeReminderRuntime) onEvent(current event.IEvent) {
 	}
 	defer runtime.observePerlonEvent(current)
 	defer runtime.observePartyEvent(current)
+	defer runtime.observeBossSkillEvent(current)
 	switch value := current.(type) {
 	case *event.EventLocalEntity:
 		if value.Reset || value.Id != runtime.localID {
@@ -535,6 +546,9 @@ func (runtime *nativeReminderRuntime) onEvent(current event.IEvent) {
 		}
 	case *event.EventEntityAppear:
 		entity := runtime.ensureEntity(value.Id)
+		if entity.Known && entity.RaceID != value.RaceId {
+			runtime.cancelBossSkills(value.Id)
+		}
 		if !entity.Active || entity.Defeated {
 			runtime.clearBrontasBoss(value.Id)
 		}
@@ -854,6 +868,7 @@ func (runtime *nativeReminderRuntime) evaluate(now time.Time) {
 	runtime.evaluateSkillCooldowns(now)
 	runtime.evaluateEnergySkills(now)
 	runtime.evaluateBossMechanics(now)
+	runtime.evaluateBossSkillReminders(now)
 	runtime.publishNativeSkillState(now)
 }
 
@@ -1168,6 +1183,13 @@ func (runtime *nativeReminderRuntime) observeBossMechanic(action *event.EventSki
 			state.BossID = boss.ID
 			state.BossRaceID = boss.RaceID
 		}
+		if key == "miel-laser" && (action.BossLaserHits == 1 || action.BossLaserHits == 2) {
+			state.LaserHits = action.BossLaserHits
+			state.LaserFirstAtMs = state.EndsAtMs
+			if state.LaserHits == 2 {
+				state.EndsAtMs += mielLaserSecondHitMs
+			}
+		}
 		if key == "miel-orb" {
 			state.RequiredContacts = 10
 			state.CheckpointAtMs = atMs + 11_000
@@ -1182,7 +1204,11 @@ func (runtime *nativeReminderRuntime) observeBossMechanic(action *event.EventSki
 				runtime.playSound(nativeReminderSoundRequest{Kind: "custom", Volume: runtime.settings.BossMechanics.Volume, SoundID: rule.CustomSoundID, Priority: true})
 			}
 		} else if rule.SoundMode == "dedicated" {
-			runtime.playSound(nativeReminderSoundRequest{Kind: "boss-" + key, Volume: runtime.settings.BossMechanics.Volume, Priority: true})
+			kind := "boss-" + key
+			if key == "miel-laser" && state.LaserHits > 0 {
+				kind += "-" + strconv.Itoa(int(state.LaserHits))
+			}
+			runtime.playSound(nativeReminderSoundRequest{Kind: kind, Volume: runtime.settings.BossMechanics.Volume, Priority: true})
 		}
 	}
 }
@@ -1915,6 +1941,10 @@ func (runtime *nativeReminderRuntime) publishNativeSkillState(now time.Time) {
 			StartedAtMs: state.StartedAtMs, EndsAtMs: state.EndsAtMs, Generation: state.Generation,
 			X: rule.X, Y: rule.Y, ScalePercent: runtime.settings.BossMechanics.ScalePercent,
 		}
+		if key == "miel-laser" {
+			item.LaserHits, item.LaserFirstAtMs = state.LaserHits, state.LaserFirstAtMs
+			applyMielLaserOverlay(&item, nowMs)
+		}
 		if state.Passive {
 			item.PassiveStyle, item.TimingUnknown = rule.PersistentStyle, state.TimingUnknown
 			item.X, item.Y = rule.PersistentX, rule.PersistentY
@@ -1922,6 +1952,7 @@ func (runtime *nativeReminderRuntime) publishNativeSkillState(now time.Time) {
 		}
 		mechanics = append(mechanics, item)
 	}
+	mechanics = append(mechanics, runtime.bossSkillOverlays()...)
 	mechanics = append(mechanics, runtime.perlonOverlay(now)...)
 	if rocks := runtime.brontasRockOverlay(now); rocks != nil {
 		mechanics = append(mechanics, *rocks)
@@ -2142,6 +2173,9 @@ type nativeBurstEffectActor struct {
 }
 
 type nativeBossMechanicOverlayItem struct {
+	LaserHits          uint8                     `json:"laserHits,omitempty"`
+	LaserFirstAtMs     int64                     `json:"laserFirstAtMs,omitempty"`
+	ReminderText       string                    `json:"reminderText,omitempty"`
 	BrontasGuide       *nativeBrontasGuideView   `json:"brontasGuide,omitempty"`
 	TornadoStartsAtMs  int64                     `json:"tornadoStartsAtMs,omitempty"`
 	TornadoTarget      string                    `json:"tornadoTarget,omitempty"`
@@ -2429,6 +2463,7 @@ func normalizeNativeReminderSettings(settings nativeReminderSettings) nativeRemi
 	if settings.BossMechanics.BrontasRocks.Rotation < 0 || settings.BossMechanics.BrontasRocks.Rotation > 270 || settings.BossMechanics.BrontasRocks.Rotation%90 != 0 {
 		settings.BossMechanics.BrontasRocks.Rotation = 0
 	}
+	settings.BossMechanics.SkillRules = normalizeBossSkillRules(settings.BossMechanics.SkillRules)
 	settings.BossMechanics.Volume = clampNativeReminderInt(settings.BossMechanics.Volume, 0, 100, 80)
 	settings.BossMechanics.X = clampNativeReminderInt(settings.BossMechanics.X, -32000, 32000, 850)
 	settings.BossMechanics.Y = clampNativeReminderInt(settings.BossMechanics.Y, -32000, 32000, 280)
@@ -2591,6 +2626,7 @@ func clampNativeReminderFloat(value, min, max, fallback float64) float64 {
 }
 
 func (runtime *nativeReminderRuntime) resetSettingsDependentState() {
+	runtime.bossSkills = bossSkillRuntime{}
 	runtime.announcedBuffSounds = make(map[string]struct{})
 	runtime.buffStackAbove = make(map[uint32]bool)
 	runtime.buffStackMissingSince = make(map[uint32]int64)
@@ -2625,6 +2661,8 @@ func loadNativeReminderSettings() nativeReminderSettings {
 }
 
 func saveNativeReminderSettings(settings nativeReminderSettings) error {
+	dataManagementMu.Lock()
+	defer dataManagementMu.Unlock()
 	data, err := json.MarshalIndent(normalizeNativeReminderSettings(settings), "", "  ")
 	if err != nil {
 		return err

@@ -37,7 +37,7 @@ var logger = util.NewLogger("dilmeterapi")
 var packetLogFilename = ""
 var BuildVariant = "release"
 var AppName = "DilmeterCN"
-var AppVersion = "1.6.7"
+var AppVersion = "1.6.8"
 var resourcePackSessionVersion = time.Now().Unix()
 
 func main() {
@@ -48,6 +48,10 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	main2(ctx)
+}
+
+func initializeApplicationLog() {
 	if err := util.LogInit(filepath.Join(_logDir, fmt.Sprintf("log_%v.txt", constants.SERVER_START_AT_STR))); err != nil {
 		// warning...
 		logger.Println("LogInit failed:", err)
@@ -61,7 +65,6 @@ func main() {
 		)
 	}
 
-	main2(ctx)
 }
 
 func run(ctx context.Context, cfg config) (*packet.GameServerPacketReader, *eventPublisher) {
@@ -180,6 +183,7 @@ func startWebsocketServer(ctx context.Context, cfg config, newClientCb func(*web
 	mux.HandleFunc("/api/live_battles", handleLiveBattles)
 	mux.HandleFunc("/api/battle_records", handleBattleRecords)
 	mux.HandleFunc("/api/log_cleanup", handleLogCleanup)
+	mux.HandleFunc("/api/data_management", handleDataManagement)
 	mux.HandleFunc("/api/dps_recording", handleDPSRecording)
 	mux.HandleFunc("/api/build_time", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
@@ -220,6 +224,7 @@ func startWebsocketServer(ctx context.Context, cfg config, newClientCb func(*web
 	mux.HandleFunc("/api/burst_preview", handleBurstReminderPreview)
 	mux.HandleFunc("/api/reminder_preview", handleReminderPreview)
 	mux.HandleFunc("/api/boss_mechanic_preview", handleBossMechanicPreview)
+	mux.HandleFunc("/api/boss_skill_preview", handleBossSkillPreview)
 	mux.HandleFunc("/api/brontas_guide", handleBrontasGuide)
 	mux.HandleFunc("/api/buff_sound", handleBuffSound)
 	mux.HandleFunc("/api/reminder_runtime/settings", handleNativeReminderSettings)

@@ -145,6 +145,13 @@ func safeAudioDisplayName(filename string) string {
 }
 
 func writeCustomAudioFile(destination string, data []byte) error {
+	dataManagementMu.Lock()
+	defer dataManagementMu.Unlock()
+	id := strings.TrimSuffix(filepath.Base(destination), filepath.Ext(destination))
+	if isValidCustomSoundID(id) {
+		sessionAudioIDs.Store(id, true)
+	}
+
 	if info, err := os.Lstat(destination); err == nil && info.Mode().IsRegular() {
 		return nil
 	}

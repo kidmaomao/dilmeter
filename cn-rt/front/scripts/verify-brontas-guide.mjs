@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { brontasGuideFresh, brontasGuideDeadline, brontasGuideMapRays, brontasGuideFootTimers, brontasGuidePlayer, brontasGuideTarget, brontasGuideNextTarget, brontasGuideDirection, brontasGuideCue } from '../src/brontasGuide.ts';
-import { normalizeBossMechanicAlertSettings as normalize, saveBossMechanicAlertSettings as save, loadBossMechanicAlertSettings as load } from '../src/bossMechanicAlert.ts';
+import { createServer } from 'vite';
+import { fileURLToPath } from 'node:url';
+const server = await createServer({ configFile: false, root: fileURLToPath(new URL('..', import.meta.url)), logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true } });
+const { normalizeBossMechanicAlertSettings: normalize, saveBossMechanicAlertSettings: save, loadBossMechanicAlertSettings: load } = await server.ssrLoadModule('/src/bossMechanicAlert.ts').finally(() => server.close());
 
 const view = {status:'move', instruction:'move', detail:'', clock:12, validUntilMs:1400, lethalAtMs:2600};
 assert.equal(brontasGuideFresh(view,1399),true);

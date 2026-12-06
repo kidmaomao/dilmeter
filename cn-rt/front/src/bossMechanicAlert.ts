@@ -1,3 +1,5 @@
+import { normalizeBossSkillRules, type BossSkillRule } from "./bossSkillReminder";
+
 export type BossMechanicTrigger = "orb-spawn" | "skill-action" | "boss-spawn-cycle" | "mechanic-signal";
 export type BossMechanicSoundMode = "none" | "dedicated" | "custom";
 
@@ -34,6 +36,7 @@ export interface BossMechanicAlertRule {
 }
 
 export interface BossMechanicAlertSettings {
+    skillRules: Record<string, BossSkillRule>;
     perlonHealth: { enabled: boolean; x: number; y: number; scalePercent: number; opacityPercent: number };
     brontasRocks: { guidanceEnabled: boolean; enabled: boolean; x: number; y: number; scalePercent: number; rotation: number; facing: 'outward' | 'inward' | 'north' | 'south' };
     ancientGiantHealthEnabled: boolean;
@@ -181,6 +184,7 @@ export function loadBossMechanicAlertSettings(): BossMechanicAlertSettings {
 
 export function normalizeBossMechanicAlertSettings(value: unknown): BossMechanicAlertSettings {
     const fallback: BossMechanicAlertSettings = {
+        skillRules: {},
         perlonHealth: normalizePerlonHealth(undefined),
         brontasRocks: { guidanceEnabled: false, enabled: false, x: 850, y: 450, scalePercent: 100, rotation: 0, facing: 'outward' },
         ancientGiantHealthEnabled: false, ancientGiantHealthX: 750, ancientGiantHealthY: 330, ancientGiantHealthScalePercent: 100, ancientGiantHealthOpacityPercent: 100,
@@ -243,6 +247,7 @@ export function normalizeBossMechanicAlertSettings(value: unknown): BossMechanic
     const storedPhases = parsed.mielShardHealthPhases;
     const legacy60Enabled = parsed.miel60HealthBarEnabled !== false;
     return {
+        skillRules: normalizeBossSkillRules(parsed.skillRules),
         perlonHealth: normalizePerlonHealth(parsed.perlonHealth),
         brontasRocks: normalizeBrontasRocks(parsed.brontasRocks),
         ancientGiantHealthEnabled: parsed.ancientGiantHealthEnabled === true,
@@ -271,6 +276,7 @@ export function normalizeBossMechanicAlertSettings(value: unknown): BossMechanic
 }
 
 export function saveBossMechanicAlertSettings(settings: BossMechanicAlertSettings): void {
+    settings.skillRules = normalizeBossSkillRules(settings.skillRules);
     settings.perlonHealth = normalizePerlonHealth(settings.perlonHealth);
     settings.brontasRocks = normalizeBrontasRocks(settings.brontasRocks);
     settings.ancientGiantHealthEnabled = settings.ancientGiantHealthEnabled === true;

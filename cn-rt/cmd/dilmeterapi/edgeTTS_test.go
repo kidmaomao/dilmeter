@@ -18,8 +18,8 @@ func TestEdgeTTSHandler(t *testing.T) {
 	previousDir, previousSynthesis := customAudioDir, synthesizeEdgeTTS
 	t.Cleanup(func() { customAudioDir, synthesizeEdgeTTS = previousDir, previousSynthesis })
 	customAudioDir = func() string { return dir }
-	synthesizeEdgeTTS = func(_ context.Context, text string, rate int) ([]byte, error) {
-		if text != "绿幕即将出现" || rate != 2 {
+	synthesizeEdgeTTS = func(_ context.Context, text string, rate int, voice string) ([]byte, error) {
+		if text != "绿幕即将出现" || rate != 2 || voice != edgeTTSVoice {
 			t.Fatalf("wrong synthesis input: %q %d", text, rate)
 		}
 		return []byte{'I', 'D', '3', 4, 0, 0, 0, 0, 0, 0, 1, 2, 3}, nil
@@ -47,7 +47,7 @@ func TestEdgeTTSHandler(t *testing.T) {
 func TestEdgeTTSRejectsInvalidRequests(t *testing.T) {
 	previous := synthesizeEdgeTTS
 	t.Cleanup(func() { synthesizeEdgeTTS = previous })
-	synthesizeEdgeTTS = func(context.Context, string, int) ([]byte, error) {
+	synthesizeEdgeTTS = func(context.Context, string, int, string) ([]byte, error) {
 		t.Fatal("invalid request reached synthesis")
 		return nil, nil
 	}
@@ -81,7 +81,7 @@ func TestEdgeTTSFailureDoesNotSaveAudio(t *testing.T) {
 	t.Cleanup(func() { customAudioDir, synthesizeEdgeTTS = previousDir, previousSynthesis })
 	customAudioDir = func() string { return dir }
 	for _, mode := range []string{"network", "invalid-audio"} {
-		synthesizeEdgeTTS = func(context.Context, string, int) ([]byte, error) {
+		synthesizeEdgeTTS = func(context.Context, string, int, string) ([]byte, error) {
 			if mode == "network" {
 				return nil, errors.New("network unavailable")
 			}
@@ -153,12 +153,16 @@ func TestEdgeTTSAddonIntegration(t *testing.T) {
 	if os.Getenv("DILMETER_EDGE_TTS_NETWORK_TEST") != "1" {
 		return
 	}
-	data, err := generateEdgeTTS(ctx, "绿幕即将出现", 0)
+	voices, err := listEdgeTTSVoices(ctx)
+	if err != nil || len(voices) == 0 {
+		t.Fatalf("portable addon voice list failed: %v", err)
+	}
+	data, err := generateEdgeTTS(ctx, "技能提醒，请注意躲避", -2, "zh-CN-YunxiNeural")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if ext, ok := detectCustomAudioExtension(data); !ok || ext != ".mp3" || len(data) < 1000 {
 		t.Fatalf("addon returned invalid audio: %d bytes", len(data))
 	}
-	t.Logf("portable addon generated %d bytes of MP3 with Python absent from PATH", len(data))
+	t.Logf("portable addon listed %d voices and generated %d bytes of Yunxi MP3 at -20%% rate with Python absent from PATH", len(voices), len(data))
 }

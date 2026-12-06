@@ -165,6 +165,9 @@ export interface BurstEffectActor {
 }
 
 export interface BossMechanicOverlayItem {
+    laserHits?: number;
+    laserFirstAtMs?: number;
+    reminderText?: string;
     brontasGuide?: import("./brontasGuide").BrontasGuideView;
     tornadoStartsAtMs?: number;
     tornadoTarget?: "self" | "teammate" | "unknown";

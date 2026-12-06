@@ -1,6 +1,10 @@
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
-import {
+import { createServer } from "vite";
+import { fileURLToPath } from "node:url";
+const server = await createServer({ configFile: false, root: fileURLToPath(new URL("..", import.meta.url)), logLevel: "error", server: { middlewareMode: true, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true, include: [] } });
+try {
+const {
     advanceMielOrbRuntime,
     createMielOrbRuntime,
     isMielOrbVisible,
@@ -8,7 +12,7 @@ import {
     observeMielOrbContact,
     observeMielOrbLateConfirmation,
     resolveMielOrbHealthPhase,
-} from "../src/bossMechanicAlert.ts";
+} = await server.ssrLoadModule("/src/bossMechanicAlert.ts");
 
 const migrated = normalizeBossMechanicAlertSettings({
     volume: 65,
@@ -157,13 +161,13 @@ const mechanicPayloadSource = reportSource.slice(
 );
 assert.doesNotMatch(mechanicPayloadSource, /\.\.\.runtime/,
     "the BroadcastChannel payload must not include the nested reactive orb runtime");
-assert.match(mechanicPayloadSource, /startedAtMs: runtime\.startedAtMs[\s\S]*endsAtMs: runtime\.endsAtMs[\s\S]*generation: runtime\.generation/,
+assert.match(mechanicPayloadSource, /startedAtMs:[^\n]*runtime\.startedAtMs[\s\S]*endsAtMs:[^\n]*runtime\.endsAtMs[\s\S]*generation: runtime\.generation/,
     "the overlay receives a plain primitive mechanic lifecycle payload");
 assert.match(reportSource, /skillOverlayChannel\.postMessage\(JSON\.parse\(JSON\.stringify\(message\)\)/,
     "BroadcastChannel clone failures retain a plain-object fallback");
 assert.doesNotMatch(reportSource, /watch\(selectedBossId,[\s\S]{0,600}bossMechanicRuntime\.value = \{\}/,
     "ordinary target selection changes must not erase a live orb countdown");
-assert.match(reportSource, /`boss-\$\{mechanicKey\}`/,
+assert.match(reportSource, /`boss-\$\{mechanicKey\}/,
     "each Lei Neien mechanic must address its own private built-in sound");
 assert.match(reportSource, /\(isStandalone\.value \|\| force\)[\s\S]{0,220}playBossMechanicSound/,
     "desktop live Boss events must leave sound ownership to the native runtime while preserving previews");
@@ -290,3 +294,5 @@ assert.deepEqual(greenCustom.bossRaceIds, [7615]);
 for (const [input, expected] of [[-10, 1], [90, 62], [NaN, 10], [undefined, 10]] as const) {
     assert.equal(normalizeBossMechanicAlertSettings({rules: {"miel-green-curtain": {...green, warningSeconds: input}}}).rules["miel-green-curtain"].warningSeconds, expected);
 }
+
+} finally { await server.close(); }

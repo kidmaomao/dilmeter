@@ -1,6 +1,7 @@
 import type { BossMechanicAlertRule } from './bossMechanicAlert';
 
 export interface BossMechanicPreviewOptions {
+    laserHits?: 1 | 2;
     resonanceMode?: "absorb" | "release";
     areaWarning?: boolean;
     tornadoTarget?: "self" | "teammate";

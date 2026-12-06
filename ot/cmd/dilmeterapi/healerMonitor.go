@@ -1123,7 +1123,9 @@ func handleHealerMonitor(w http.ResponseWriter, r *http.Request) {
 		stored.Members = healerFavoriteMembers(settings.Members)
 		data, err := json.MarshalIndent(stored, "", "  ")
 		if err == nil {
+			dataManagementMu.Lock()
 			err = os.WriteFile(h.settingsPath, data, 0600)
+			dataManagementMu.Unlock()
 		}
 		if err != nil {
 			http.Error(w, "无法保存圣歌监测设置", http.StatusInternalServerError)

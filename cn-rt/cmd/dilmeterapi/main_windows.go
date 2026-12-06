@@ -40,6 +40,19 @@ func main2(ctx context.Context) {
 	}
 	resetMainWindowActivationState()
 
+	// Do not move a profile while a previous instance or its WebView is open.
+	if err := checkTCPListenAvailable(fmt.Sprintf("127.0.0.1:%d", _port)); err != nil {
+		if !tryActivateExistingDilmeter() {
+			messagebox("本机端口 8030 已被占用，请先退出其他 Dilmeter 实例。")
+		}
+		return
+	}
+	if err := prepareDataStorage(); err != nil {
+		messagebox("无法准备数据目录：" + err.Error())
+		return
+	}
+	initializeApplicationLog()
+
 	cfg := loadConfig()
 	diagnosticMode := strings.EqualFold(BuildVariant, "diagnostic")
 	if diagnosticMode {

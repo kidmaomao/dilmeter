@@ -103,6 +103,7 @@ export type eventEntityUpdateBody = eventBase & {
 }
 
 export type eventSkillAction = eventBase & {
+    BossLaserHits?: 1 | 2;
     /** CC 975 observed at release, before later same-second condition changes. */
     LanceMounted?: boolean;
     EventId: 10;

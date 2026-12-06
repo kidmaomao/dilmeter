@@ -17,6 +17,7 @@ var bossPreviewNames = map[string]string{
 }
 
 type bossMechanicPreviewRequest struct {
+	LaserHits       uint8   `json:"laserHits"`
 	TornadoTarget   string  `json:"tornadoTarget"`
 	ResonanceMode   string  `json:"resonanceMode"`
 	AreaWarning     bool    `json:"areaWarning"`
@@ -55,6 +56,7 @@ func mergeBossMechanicPreviewsLocked(message nativeSkillOverlayMessage, nowMs in
 			} else if key == brontasRockKey && nowMs < item.StartedAtMs+2500 {
 				item.Rocks = nil // Preview the static map before confirming locations.
 			}
+			applyMielLaserOverlay(&item, nowMs)
 			items = append(items, item)
 		}
 	}
@@ -76,6 +78,13 @@ func setBossMechanicPreview(request bossMechanicPreviewRequest, nowMs int64) {
 		StartedAtMs: nowMs, EndsAtMs: endsAtMs, PreviewExpiresAtMs: endsAtMs,
 		Generation: uint64(nowMs), X: max(-32000, min(32000, request.X)),
 		Y: max(-32000, min(32000, request.Y)), ScalePercent: max(50, min(200, request.ScalePercent)),
+	}
+	if request.Key == "miel-laser" && request.LaserHits > 0 {
+		item.LaserHits, item.LaserFirstAtMs = request.LaserHits, endsAtMs
+		if request.LaserHits == 2 {
+			item.EndsAtMs += mielLaserSecondHitMs
+			item.PreviewExpiresAtMs += mielLaserSecondHitMs
+		}
 	}
 	if request.Key == perlonTornadoKey || request.Key == perlonResonanceKey {
 		item.OpacityPercent = clampNativeReminderInt(request.OpacityPercent, 20, 100, 100)
@@ -134,7 +143,7 @@ func handleBossMechanicPreview(w http.ResponseWriter, r *http.Request) {
 	var request bossMechanicPreviewRequest
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&request) != nil ||
 		bossPreviewNames[request.Key] == "" || math.IsNaN(request.DurationSeconds) || math.IsInf(request.DurationSeconds, 0) ||
-		request.DurationSeconds < 1 || request.DurationSeconds > 120 ||
+		request.DurationSeconds < 1 || request.DurationSeconds > 120 || request.LaserHits > 2 ||
 		(request.ResonanceMode != "" && request.ResonanceMode != "absorb" && request.ResonanceMode != "release") ||
 		(request.Key == greenCurtainKey && request.DurationSeconds > 62) {
 		http.Error(w, "invalid boss mechanic preview", http.StatusBadRequest)

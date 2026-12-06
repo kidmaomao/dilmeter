@@ -1,13 +1,13 @@
 <template>
-    <span class="healer-sound-picker">
+    <span class="healer-sound-picker" :data-custom-sound-id="modelValue.soundId">
         <label>{{ $ui("音效 ") }}<select :value="modelValue.kind" :aria-label="$ui(`${label}音效`)" :disabled="disabled" @change="setKind">
                 <option value="none">{{ $ui("不提示") }}</option>
                 <option value="electronic">{{ $ui("内置电子音") }}</option>
-                <option value="healer-health">{{ $ui("晓晓：队友血量过低") }}</option>
-                <option value="healer-music">{{ $ui("晓晓：队友音乐时间到了") }}</option>
-                <option value="healer-buff">{{ $ui("晓晓：队友增益即将结束") }}</option>
-                <option value="healer-death">{{ $ui("晓晓：队友死亡，增益消失") }}</option>
-                <option value="voice">{{ $ui("晓晓：音乐要结束了") }}</option>
+                <option v-if="!generalOnly" value="healer-health">{{ $ui("晓晓：队友血量过低") }}</option>
+                <option v-if="!generalOnly" value="healer-music">{{ $ui("晓晓：队友音乐时间到了") }}</option>
+                <option v-if="!generalOnly" value="healer-buff">{{ $ui("晓晓：队友增益即将结束") }}</option>
+                <option v-if="!generalOnly" value="healer-death">{{ $ui("晓晓：队友死亡，增益消失") }}</option>
+                <option v-if="!generalOnly" value="voice">{{ $ui("晓晓：音乐要结束了") }}</option>
                 <option value="skill-ready">{{ $ui("轻快提示音") }}</option>
                 <option value="custom">{{ $ui("自定义音效") }}</option>
             </select>
@@ -27,7 +27,7 @@
 import { ref } from 'vue';
 import SpeechMakerDialog from './SpeechMakerDialog.vue';
 import type { HealerSound } from '@/healerMonitorTypes';
-const props = defineProps<{ modelValue: HealerSound; volume: number; label: string; disabled?: boolean }>();
+const props = defineProps<{ modelValue: HealerSound; volume: number; label: string; disabled?: boolean; generalOnly?: boolean }>();
 const emit = defineEmits<{ 'update:modelValue': [value: HealerSound]; busy: [value: boolean]; notice: [message: string]; error: [message: string] }>();
 const speechOpen = ref(false);
 async function applyGeneratedSpeech(result: { soundId: string; displayName: string }) {

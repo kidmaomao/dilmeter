@@ -1122,12 +1122,13 @@
                                 <span>%</span>
                             </label>
                         </header>
+                        <BossSkillReminderSettings v-model="bossMechanicSettings.skillRules" :volume="bossMechanicSettings.volume" :scale-percent="bossMechanicSettings.scalePercent" :default-x="bossMechanicSettings.x" :default-y="bossMechanicSettings.y" @change="markBossMechanicSettingsDirty" />
                         <div class="boss-mechanic-rule-list">
                             <div v-for="rule in configuredBossMechanicRules" :key="rule.key" class="boss-mechanic-rule boss-reminder-editor">
                                 <div class="boss-mechanic-identity">
                                     <v-icon :icon="rule.trigger === 'boss-spawn-cycle' ? 'mdi-shield-outline' : rule.trigger === 'orb-spawn' ? 'mdi-orbit' : 'mdi-laser-pointer'" size="24" />
                                     <strong>{{ rule.name }}</strong>
-                                    <ReminderHelpTooltip :label="`${rule.name}说明`" :text="rule.key === 'perlon-tornado' ? '佩隆点名自己时显示红色三角，点名队友时显示白色三角。三角弹动两次，起风后再保留 2 秒。两项都勾选时，目标未识别的起手也以红色提示。' : rule.key === 'perlon-resonance' ? '显示吸收（靠近区域）或释放（远离区域）；预计切换时间按实际信号校准，60% 护盾阶段暂停，暴走后结束。计时为估算，不会自行切换模式。释放时收到本人的踩圈警告会闪烁；停止收到警告约 1.5 秒后恢复。' : rule.trigger === 'boss-spawn-cycle' ? '识别四王立即提醒首轮；首轮在开战后 7 秒（14:53），后续每 63 秒并按实际出现校准' : rule.trigger === 'orb-spawn' ? '米耶尔环绕球生成后开始倒计时' : '捕捉神剑执行信号后开始倒计时'" />
+                                    <ReminderHelpTooltip :label="`${rule.name}说明`" :text="rule.key === 'perlon-tornado' ? '佩隆点名自己时显示红色三角，点名队友时显示白色三角。三角弹动两次，起风后再保留 2 秒。两项都勾选时，目标未识别的起手也以红色提示。' : rule.key === 'perlon-resonance' ? '显示吸收（靠近区域）或释放（远离区域）；预计切换时间按实际信号校准，60% 护盾阶段暂停，暴走后结束。计时为估算，不会自行切换模式。释放时收到本人的踩圈警告会闪烁；停止收到警告约 1.5 秒后恢复。' : rule.trigger === 'boss-spawn-cycle' ? '识别四王立即提醒首轮；首轮在开战后 7 秒（14:53），后续每 63 秒并按实际出现校准' : rule.trigger === 'orb-spawn' ? '米耶尔环绕球生成后开始倒计时' : '连线起手开始倒计时。悔恨黄光伤害一次，蓝光两次，第二下约在第一下后 0.8 秒。专属音效分别播报；自定义音效沿用当前选择。'" />
                                 </div>
                                 <div class="reminder-rule-controls">
                                 <template v-if="rule.key === 'perlon-tornado' && rule.tornadoMonitoring">
@@ -1167,7 +1168,8 @@
                                 <button v-if="rule.soundMode === 'custom'" type="button" class="local-tts-open" @click="openLocalTTS('boss', rule.key, rule.name)">
                                     <v-icon icon="mdi-account-voice" size="13" />语音制作
                                 </button>
-                                <button type="button" class="buff-alert-preview" :disabled="rule.soundMode === 'custom' && !rule.customSoundId" @click="previewBossMechanicRule(rule.key)">测试提醒</button>
+                                <button type="button" class="buff-alert-preview" :disabled="rule.soundMode === 'custom' && !rule.customSoundId" @click="previewBossMechanicRule(rule.key, false, rule.key === 'miel-laser' ? { laserHits: 1 } : undefined)">{{ rule.key === 'miel-laser' ? '测试黄光' : '测试提醒' }}</button>
+                                <button v-if="rule.key === 'miel-laser'" type="button" class="buff-alert-preview" :disabled="rule.soundMode === 'custom' && !rule.customSoundId" @click="previewBossMechanicRule(rule.key, false, { laserHits: 2 })">测试蓝光</button>
                                 <button v-if="rule.key === 'perlon-tornado' && rule.tornadoMonitoring?.self && rule.tornadoMonitoring.teammates" type="button" class="buff-alert-preview" @click="previewBossMechanicRule(rule.key, false, { tornadoTarget: 'teammate' })">测试队友</button>
                                 <template v-if="rule.key === 'perlon-resonance'">
                                     <button type="button" class="buff-alert-preview" @click="previewBossMechanicRule(rule.key, false, { resonanceMode: 'release' })">预览太阳</button>
@@ -1372,6 +1374,7 @@
 </template>
 
 <script setup lang="ts">
+import BossSkillReminderSettings from "./BossSkillReminderSettings.vue";
 import SpeechMakerDialog from "@/components/SpeechMakerDialog.vue";
 import { createBurstPreview, type BurstPreviewPhase } from "@/burstReminderView";
 import ArcanaKpiPanel from "./ArcanaKpiPanel.vue";
@@ -1566,6 +1569,8 @@ type LocalTtsTargetKind = "buff" | "buff-stack" | "debuff" | "skill" | "boss";
 type LocalTtsTarget = { kind: LocalTtsTargetKind; id: number | string; label: string };
 type CombatTab = "summary" | "attack" | "alerts" | "team";
 type BossMechanicRuntimeState = {
+    laserHits?: number;
+    laserFirstAtMs?: number;
     resonanceMode?: "absorb" | "release";
     tornadoTarget?: "self" | "teammate";
     areaWarningUntilMs?: number;
@@ -3155,7 +3160,7 @@ async function previewBossMechanicRule(key: string, persistent = false, perlon?:
         perlon = { tornadoTarget: monitoring?.teammates && !monitoring.self ? 'teammate' : 'self' };
     }
     if (isStandalone.value) {
-        triggerBossMechanic(key, Date.now(), true);
+        triggerBossMechanic(key, Date.now(), true, undefined, perlon?.laserHits);
         if (key === 'perlon-resonance' && bossMechanicRuntime.value[key]) {
             const state = bossMechanicRuntime.value[key];
             state.resonanceMode = perlon?.resonanceMode ?? 'absorb';
@@ -3171,7 +3176,7 @@ async function previewBossMechanicRule(key: string, persistent = false, perlon?:
     try {
         await requestBossMechanicPreview(rule, bossMechanicSettings.value.scalePercent, persistent, perlon);
         if (!persistent && rule.soundMode !== "none" && (rule.soundMode !== "custom" || rule.customSoundId)) {
-            void playBossMechanicSound(rule.key, rule.soundMode, rule.customSoundId);
+            void playBossMechanicSound(rule.key, rule.soundMode, rule.customSoundId, perlon?.laserHits);
         }
     } catch (error) {
         showNotice(`Boss 机制预览失败：${String(error)}`, "error");
@@ -3813,6 +3818,9 @@ async function pollNativeReminderDragState() {
         } else if (state.kind === "mechanic" && state.id === "brontas-rocks") {
             bossMechanicSettings.value.brontasRocks.x = x; bossMechanicSettings.value.brontasRocks.y = y; changed = true;
             if (!state.dragging) saveBossMechanicAlertSettings(bossMechanicSettings.value);
+        } else if (state.kind === "mechanic" && bossMechanicSettings.value.skillRules[state.id]) {
+            const rule = bossMechanicSettings.value.skillRules[state.id]; rule.x = x; rule.y = y; changed = true;
+            if (!state.dragging) saveBossMechanicAlertSettings(bossMechanicSettings.value);
         } else if (state.kind === "mechanic") {
             const rule = bossMechanicSettings.value.rules[state.id.replace(/-persistent$/, "")];
             if (rule) {
@@ -4039,6 +4047,7 @@ function handleBossMechanicEvent(event: Event) {
             Number(action.AtMs) || detail.At * 1000,
             false,
             bossMechanicBossForSource(source, rule),
+            action.BossLaserHits,
         );
     }
 }
@@ -4079,6 +4088,7 @@ function triggerBossMechanic(
     startedAtMs: number,
     force = false,
     sourceBoss?: EntityActor,
+    laserHits?: number,
 ) {
     const rule = bossMechanicSettings.value.rules[key];
     if (!rule || (!force && !rule.enabled)) return;
@@ -4107,12 +4117,18 @@ function triggerBossMechanic(
         bossRaceId,
         mielOrb,
     };
+    if (key === 'miel-laser' && (laserHits === 1 || laserHits === 2)) {
+        const state = bossMechanicRuntime.value[key];
+        state.laserHits = laserHits;
+        state.laserFirstAtMs = state.endsAtMs;
+        if (laserHits === 2) state.endsAtMs += 800;
+    }
     // Desktop live events are sounded by the native runtime. A forced settings
     // preview remains explicit user interaction and may still use this path.
     if ((isStandalone.value || force)
         && rule.soundMode !== "none"
         && (rule.soundMode !== "custom" || rule.customSoundId)) {
-        void playBossMechanicSound(rule.key, rule.soundMode, rule.customSoundId);
+        void playBossMechanicSound(rule.key, rule.soundMode, rule.customSoundId, laserHits);
     }
     publishSkillCooldownOverlayState(force);
 }
@@ -4121,11 +4137,12 @@ async function playBossMechanicSound(
     mechanicKey: string,
     mode: "dedicated" | "custom",
     soundId = "",
+    laserHits?: number,
 ) {
     const volume = Math.min(100, Math.max(0, Math.round(Number(bossMechanicSettings.value.volume) || 0)));
     if (volume <= 0) return;
     try {
-        const kind = mode === "custom" ? "custom" : mechanicKey.startsWith("perlon-") ? "skill-ready" : `boss-${mechanicKey}`;
+        const kind = mode === "custom" ? "custom" : mechanicKey.startsWith("perlon-") ? "skill-ready" : `boss-${mechanicKey}${mechanicKey === "miel-laser" && (laserHits === 1 || laserHits === 2) ? `-${laserHits}` : ""}`;
         const response = await fetch("/api/buff_sound", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -4759,9 +4776,12 @@ function publishSkillCooldownOverlayState(forceDesktopPreview = false) {
             const runtime = bossMechanicRuntime.value[rule.key];
             if (!runtime || runtime.endsAtMs <= atMs) return [];
             if (runtime.mielOrb && !isMielOrbVisible(runtime.mielOrb, atMs)) return [];
+            const laserSecond = runtime.laserHits === 2 && atMs >= (runtime.laserFirstAtMs || Infinity);
+            const laserName = runtime.laserHits === 1 ? '神剑·黄光一次' : runtime.laserHits === 2 ? laserSecond ? '蓝光·再躲一次' : '神剑·蓝光两次' : '';
             return [{
                 key: rule.key,
-                name: rule.key === 'perlon-resonance' ? runtime.resonanceMode === 'release' ? '释放 · 远离区域' : '吸收 · 靠近区域' : rule.name,
+                name: laserName || (rule.key === 'perlon-resonance' ? runtime.resonanceMode === 'release' ? '释放 · 远离区域' : '吸收 · 靠近区域' : rule.name),
+                laserHits: runtime.laserHits, laserFirstAtMs: runtime.laserFirstAtMs,
                 resonanceMode: runtime.resonanceMode,
                 tornadoTarget: runtime.tornadoTarget,
                 tornadoStartsAtMs: rule.key === 'perlon-tornado' ? runtime.startedAtMs + 1000 : undefined,
@@ -4770,8 +4790,8 @@ function publishSkillCooldownOverlayState(forceDesktopPreview = false) {
                 // BroadcastChannel cannot structured-clone Vue's nested
                 // reactive proxy (mielOrb).  The overlay only needs these
                 // primitive lifecycle fields, so keep its payload plain.
-                startedAtMs: runtime.startedAtMs,
-                endsAtMs: runtime.endsAtMs,
+                startedAtMs: laserSecond ? runtime.laserFirstAtMs! : runtime.startedAtMs,
+                endsAtMs: runtime.laserHits === 2 && !laserSecond ? runtime.laserFirstAtMs! : runtime.endsAtMs,
                 generation: runtime.generation,
                 x: Math.min(32000, Math.max(-32000, Math.round(Number(rule.x) || 0))),
                 y: Math.min(32000, Math.max(-32000, Math.round(Number(rule.y) || 0))),

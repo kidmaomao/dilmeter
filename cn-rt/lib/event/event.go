@@ -25,6 +25,7 @@ const (
 	EventIdBrontasRay       EventId = 25
 	EventIdLocalRegion      EventId = 27
 	EventIdPartyRoster      EventId = 26
+	EventIdBossSkillCast    EventId = 28
 )
 
 const (
@@ -67,6 +68,14 @@ type EventEntityAppear struct {
 	Lower     float32
 	GuildName string
 	OwnerId   string
+}
+
+// EventBossSkillCast is public Boss execution evidence for configurable reminders.
+// It is separate from derived mechanic signals and player cast statistics.
+type EventBossSkillCast struct {
+	EventBase
+	SkillId uint16
+	AtMs    int64
 }
 
 type EventEntityDisappear struct {
@@ -187,6 +196,8 @@ type EventEntityUpdateBody struct {
 // timers; EventBase.At remains populated for compatibility with existing log
 // readers.
 type EventSkillAction struct {
+	// Confirmed Remorse ray variant from the deployment packet; 0 means unknown.
+	BossLaserHits uint8 `json:"BossLaserHits,omitempty"`
 	EventBase
 	// Optional public-action evidence for the nine OBS ultimate skills only.
 	// These fields do not upgrade fallback records into confirmed casts.

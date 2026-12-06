@@ -567,6 +567,7 @@ func drawNativeAimReminder(canvas *image.RGBA, item nativeAimReminderOverlayItem
 		glow = color.RGBA{R: 255, G: 82, B: 44, A: byte(175 + 75*pulse)}
 		border = color.RGBA{R: 255, G: 245, B: 205, A: 255}
 	}
+
 	drawNativeReminderGlow(canvas, rect, glow, max(6, int(12*factor)))
 	if progress >= .78 {
 		drawNativeAimRays(canvas, rect, progress, nowMs)
@@ -643,6 +644,11 @@ func drawNativeMechanicReminder(canvas *image.RGBA, item nativeBossMechanicOverl
 		pulse = nativeReminderPulse(nowMs, 340)
 		glow = color.RGBA{R: 255, G: 42, B: 28, A: byte(160 + 95*pulse)}
 	}
+	if item.Key == "miel-laser" && item.LaserHits == 2 {
+		border = color.RGBA{R: 95, G: 190, B: 255, A: 255}
+		glow = color.RGBA{R: 45, G: 135, B: 255, A: byte(145 + 80*pulse)}
+		background = color.RGBA{R: 5, G: 24, B: 55, A: 220}
+	}
 	drawNativeReminderGlow(canvas, rect, glow, max(6, int(12*factor)))
 	fillNativeOverlayRect(canvas, rect, background)
 	drawNativeOverlayBorder(canvas, rect, border, 2)
@@ -654,6 +660,13 @@ func drawNativeMechanicReminder(canvas *image.RGBA, item nativeBossMechanicOverl
 	fillNativeOverlayRect(canvas, image.Rect(left+6, rect.Max.Y-8, left+6+max(0, barWidth), rect.Max.Y-5), border)
 	if !nativeReminderOverlaysAreLocked() {
 		drawNativeUnlockedFrame(canvas, rect)
+	}
+	if item.ReminderText != "" {
+		return []nativeReminderText{
+			{text: item.SkillName, rect: imageRectToNative(image.Rect(left+4, top+4, rect.Max.X-4, top+int(24*factor))), color: nativeColorRef(255, 207, 105), flags: dtCenter | dtVCenter | dtSingleLine | dtNoPrefix | dtEndEllipsis, fontHeight: max(9, int(10*factor)), fontWeight: nativeFontBold},
+			{text: item.Name, rect: imageRectToNative(image.Rect(left+6, top+int(25*factor), rect.Max.X-6, top+int(83*factor))), color: nativeColorRef(255, 255, 255), flags: dtCenter | dtVCenter | dtWordBreak | dtNoPrefix, fontHeight: max(12, int(18*factor)), fontWeight: nativeFontBold},
+			{text: item.ReminderText, rect: imageRectToNative(image.Rect(left+4, top+int(85*factor), rect.Max.X-4, rect.Max.Y-10)), color: nativeColorRef(255, 248, 225), flags: dtCenter | dtVCenter | dtSingleLine | dtNoPrefix, fontHeight: max(9, int(11*factor)), fontWeight: nativeFontBold},
+		}
 	}
 	value := fmt.Sprintf("%.1f", remaining)
 	return []nativeReminderText{{text: item.Name, rect: imageRectToNative(image.Rect(left+4, top+4, rect.Max.X-4, top+max(22, int(30*factor)))), color: nativeColorRef(255, 248, 225), flags: dtCenter | dtVCenter | dtSingleLine | dtNoPrefix | dtEndEllipsis, fontHeight: max(9, int(11*factor)), fontWeight: nativeFontBold}, {text: value, rect: imageRectToNative(image.Rect(left+4, top+max(20, int(26*factor)), rect.Max.X-4, rect.Max.Y-10)), color: nativeColorRef(255, 255, 255), flags: dtCenter | dtVCenter | dtSingleLine | dtNoPrefix, fontHeight: max(20, int(46*factor)), fontWeight: 900}}

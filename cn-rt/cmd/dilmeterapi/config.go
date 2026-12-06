@@ -72,11 +72,11 @@ func appDataDir() string {
 			base = cwd
 		}
 		portableDataPath = filepath.Join(base, "data")
-		if err := os.MkdirAll(portableDataPath, 0755); err != nil {
-			portableDataPath = base
-			return
+		if location, err := readDataLocation(); err == nil && location.Current != "" {
+			portableDataPath = location.Current
 		}
-		migrateLegacyAppData(portableDataPath)
+		// Directory creation and migration run after single-instance checks,
+		// before any logs, capture writer or WebView profile is opened.
 	})
 	return portableDataPath
 }
@@ -106,15 +106,27 @@ func migrateLegacyAppData(target string) {
 }
 
 func copyMissingTree(source, target string) error {
+	if _, err := checkedDataPath(source); err != nil {
+		return err
+	}
+	if _, err := checkedDataPath(target); err != nil {
+		return err
+	}
 	return filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
+		}
+		if _, err := checkedDataPath(path); err != nil {
+			return err
 		}
 		relative, err := filepath.Rel(source, path)
 		if err != nil || relative == "." {
 			return err
 		}
 		destination := filepath.Join(target, relative)
+		if _, err := checkedDataPath(destination); err != nil {
+			return err
+		}
 		if entry.IsDir() {
 			return os.MkdirAll(destination, 0755)
 		}
@@ -142,14 +154,20 @@ func copyMissingTree(source, target string) error {
 		if inCloseErr != nil {
 			return inCloseErr
 		}
-		return closeErr
+		if closeErr != nil {
+			return closeErr
+		}
+		if info, err := entry.Info(); err == nil {
+			return os.Chtimes(destination, info.ModTime(), info.ModTime())
+		}
+		return nil
 	})
 }
 
 func samePath(left, right string) bool {
 	leftAbs, leftErr := filepath.Abs(left)
 	rightAbs, rightErr := filepath.Abs(right)
-	return leftErr == nil && rightErr == nil && filepath.Clean(leftAbs) == filepath.Clean(rightAbs)
+	return leftErr == nil && rightErr == nil && strings.EqualFold(filepath.Clean(leftAbs), filepath.Clean(rightAbs))
 }
 
 func loadConfig() config {

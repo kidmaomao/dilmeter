@@ -39,6 +39,7 @@ type eventPublisher struct {
 	recentSkillActionIds   map[uint32]struct{}
 	recentSkillActionOrder []uint32
 	recentBossSkillAt      map[string]int64
+	bossSkillEvidence      map[string]bossSkillEvidence
 	recentCooldownSignals  map[uint16]uint64
 	activeAimSkillID       uint16
 	activeAimTargetID      uint64
@@ -138,6 +139,7 @@ func (t *eventPublisher) loop() {
 			t.publishStingerPacket(p)
 			t.publishDarkMagePacket(p)
 			t.publishPartyArcanaPacket(p)
+			t.publishBossSkillPacket(p)
 			if t.publishBossLaserPacket(p) {
 				continue
 			}
@@ -584,6 +586,7 @@ func (t *eventPublisher) loop() {
 					logger.Println("ParseCombatActionPackPacket failed:", err)
 					continue
 				}
+				t.publishBossSkillCombat(p, pack)
 				t.publishObsCombat(p, pack)
 				t.publishAlchemistHitCounts(p, pack)
 				t.observePuppeteerCombat(p, pack)
@@ -881,6 +884,11 @@ func (t *eventPublisher) publish(e event.IEvent) {
 			// when the values happen to match the previous interval.
 			if id, err := strconv.ParseUint(base.Id, 10, 64); err == nil {
 				delete(t.statCache, id)
+				for key := range t.bossSkillEvidence {
+					if strings.HasPrefix(key, base.Id+":") {
+						delete(t.bossSkillEvidence, key)
+					}
+				}
 			}
 		}
 		t.eventSequence++
@@ -1104,6 +1112,7 @@ func (t *eventPublisher) beginConnectionEpoch(epoch uint64, at time.Time) {
 	clear(t.partyArcana)
 	clear(t.recentSkillActionIds)
 	clear(t.recentBossSkillAt)
+	clear(t.bossSkillEvidence)
 	clear(t.recentCooldownSignals)
 	clear(t.statCache)
 	t.recentSkillActionOrder = t.recentSkillActionOrder[:0]
@@ -1369,6 +1378,10 @@ func (t *eventPublisher) publishSkillExecutePacket(p *packet.GamePacket) error {
 }
 
 func (t *eventPublisher) publishBossSkillAction(p *packet.GamePacket, skillID uint16, clusterWindow time.Duration, fallback ...bool) {
+	t.publishBossSkillActionEvidence(p, skillID, clusterWindow, len(fallback) > 0 && fallback[0], 0)
+}
+
+func (t *eventPublisher) publishBossSkillActionEvidence(p *packet.GamePacket, skillID uint16, clusterWindow time.Duration, fallback bool, laserHits uint8) {
 	if p == nil || p.Id == 0 || skillID == 0 {
 		return
 	}
@@ -1396,7 +1409,7 @@ func (t *eventPublisher) publishBossSkillAction(p *packet.GamePacket, skillID ui
 	t.publish(&event.EventSkillAction{
 		EventBase: event.EventBase{EventId: event.EventIdSkillAction, At: p.At.Unix(), Id: strconv.FormatUint(p.Id, 10)},
 		SkillId:   skillID, AtMs: atMs, SourceId: strconv.FormatUint(p.Id, 10), IsLocal: false,
-		IsFallback: len(fallback) > 0 && fallback[0],
+		IsFallback: fallback, BossLaserHits: laserHits,
 	})
 }
 
@@ -1405,6 +1418,9 @@ func (t *eventPublisher) publishBossLaserPacket(p *packet.GamePacket) bool {
 		return false
 	}
 	switch p.Op {
+	case packet.OpCode(37011):
+		t.publishBossLaserDeployment(p)
+		return false // Other effect consumers still receive this opcode.
 	case packet.OpCode(0xafe7), packet.OpCode(0xafe8), packet.OpCode(0xafef), packet.OpCode(0xaff0):
 		t.publishBossLaserSignal(p)
 		return true
