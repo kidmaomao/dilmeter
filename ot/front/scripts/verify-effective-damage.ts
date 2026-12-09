@@ -4,7 +4,6 @@ import { readFileSync } from "node:fs";
 import {
     allocateEffectiveDamage,
     float32HealthTolerance,
-    selectConfirmedRawDamages,
 } from "../src/effectiveDamage.ts";
 
 type TestDamage = {
@@ -39,7 +38,8 @@ function byPlayer(
     return result;
 }
 
-// Health did not move: every pending hit was immune and must stay out of DPS.
+// Health did not move: no damage is attributed to the authoritative HP-loss
+// timeline. Raw DPS accounting is verified separately at the summary layer.
 assert.deepEqual(allocateEffectiveDamage([hit("player", 200)], 1_000, 1_000), []);
 
 // At a phase threshold the older hit can be immune while the newest hit is
@@ -62,34 +62,16 @@ const multiplayer = allocateEffectiveDamage([
 assert.deepEqual(byPlayer(multiplayer), { "player-b": 50 });
 assert.equal(multiplayer.reduce((sum, value) => sum + value.damage, 0), 50);
 
-// Health accounting clips a finishing packet to the remaining Boss health,
-// while DPS keeps the confirmed packet's full raw value (including overkill).
+// Health accounting clips a finishing packet to the remaining Boss health.
 const finishingHit = hit("finisher", 100);
 const finishingAllocation = allocateEffectiveDamage([finishingHit], 30, 0);
 assert.deepEqual(byPlayer(finishingAllocation), { finisher: 30 });
-assert.deepEqual(
-    selectConfirmedRawDamages(
-        [finishingHit],
-        finishingAllocation.map(({ event, damage }) => ({ ...event, Damage: damage })),
-    ).map((damage) => damage.Damage),
-    [100],
-);
 
 // The server can report a follow-up packet as a negative Stat28 value after
 // the first hit reached zero. It is overkill for DPS, not additional Boss HP.
 assert.deepEqual(
     byPlayer(allocateEffectiveDamage([hit("late-finisher", 20)], 0, -20)),
     { "late-finisher": 20 },
-);
-
-// Matching consumes occurrence counts, so one confirmed hit cannot revive an
-// otherwise identical immune packet.
-assert.equal(
-    selectConfirmedRawDamages(
-        [hit("player", 200), hit("player", 200)],
-        [{ ...hit("player", 200), Damage: 50 }],
-    ).length,
-    1,
 );
 
 // Stat28 is float32. Around a two-billion-health Boss one ULP is 128, so a

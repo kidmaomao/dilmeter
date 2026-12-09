@@ -2,6 +2,7 @@ package packet
 
 import (
 	"bytes"
+	"crypto/aes"
 	"fmt"
 )
 
@@ -41,11 +42,12 @@ type CombatActionPacketAttackerInfo struct {
 }
 
 type CombatActionPacketHitInfo struct {
-	Options       CombatActionHitOptions
-	Damage        float32
-	Wound         float32
-	ManaDamage    uint32
-	MultiHitCount uint32
+	Options          CombatActionHitOptions
+	Damage           float32
+	Wound            float32
+	ManaDamage       uint32
+	MultiHitCount    uint32
+	NeedsHealthDelta bool // The hit amount is encrypted in the V2 packet.
 }
 
 type CombatActionType uint8
@@ -75,6 +77,9 @@ const (
 
 func ParseCombatActionPackPacket(p *GamePacket) (*CombatActionPackPacket, error) {
 	msg := p.Msg
+	if len(msg) < 7 {
+		return nil, fmt.Errorf("ParseCombatActionPackPacket: incomplete header")
+	}
 
 	if msg[0].Type() != MessageElemTypeInt {
 		return nil, fmt.Errorf("ParseCombatActionPacket: id has unexpected type %v", msg[0].Type())
@@ -106,6 +111,9 @@ func ParseCombatActionPackPacket(p *GamePacket) (*CombatActionPackPacket, error)
 
 	// 공격이 막혔을 때?
 	if (flag & 0x1) != 0 {
+		if len(msg) < 4 {
+			return nil, fmt.Errorf("ParseCombatActionPackPacket: incomplete shield header")
+		}
 		if msg[0].Type() != MessageElemTypeInt {
 			return nil, fmt.Errorf("ParseCombatActionPacket: blockedByShieldPosX has unexpected type %v", msg[0].Type())
 		}
@@ -120,11 +128,14 @@ func ParseCombatActionPackPacket(p *GamePacket) (*CombatActionPackPacket, error)
 	}
 
 	if msg[0].Type() != MessageElemTypeInt {
-		return nil, fmt.Errorf("ParseCombatActionPacket: subPacketCount has unexpected type %v", msg[6].Type())
+		return nil, fmt.Errorf("ParseCombatActionPacket: subPacketCount has unexpected type %v", msg[0].Type())
 	}
 
 	subPacketCount := msg[0].Data().(uint32)
 	msg = msg[1:]
+	if subPacketCount > uint32(len(msg)/2) {
+		return nil, fmt.Errorf("ParseCombatActionPackPacket: incomplete subpacket list")
+	}
 
 	// logger.Printf("packet op %x id %x", p.Op, p.Id)
 	// logger.Println("id", id, "prevId", prevId, "hit", hit, "ttype", ttype, "unk1", unk1, "flag", flag, "packetCount", subPacketCount)
@@ -161,7 +172,7 @@ func ParseCombatActionPackPacket(p *GamePacket) (*CombatActionPackPacket, error)
 		// 	logger.Println("* msg", i, msg.Type(), msg.String())
 		// }
 
-		subPacket, err := parseCombatActionPacket(id, subMsg)
+		subPacket, err := parseCombatActionPacket(id, subMsg, p.Op == OpcodeCombatActionPackV2)
 		if err != nil {
 			logger.Println("parseCombatActionPacket failed:", err)
 
@@ -178,29 +189,32 @@ func ParseCombatActionPackPacket(p *GamePacket) (*CombatActionPackPacket, error)
 	return v, nil
 }
 
-func parseCombatActionPacket(id uint64, msg Message) (*CombatActionPacket, error) {
+func parseCombatActionPacket(id uint64, msg Message, v2 bool) (*CombatActionPacket, error) {
 	origMsg := msg
+	if len(msg) < 7 {
+		return nil, fmt.Errorf("parseCombatActionPacket: incomplete header")
+	}
 
 	if msg[0].Type() != MessageElemTypeInt {
-		return nil, fmt.Errorf("parseCombatActionPacket: combatActionId has unexpected type %v", msg[1].Type())
+		return nil, fmt.Errorf("parseCombatActionPacket: combatActionId has unexpected type %v", msg[0].Type())
 	}
 	if msg[1].Type() != MessageElemTypeLong {
-		return nil, fmt.Errorf("parseCombatActionPacket: entityId has unexpected type %v", msg[2].Type())
+		return nil, fmt.Errorf("parseCombatActionPacket: entityId has unexpected type %v", msg[1].Type())
 	}
 	if msg[2].Type() != MessageElemTypeByte {
-		return nil, fmt.Errorf("parseCombatActionPacket: type has unexpected type %v", msg[3].Type())
+		return nil, fmt.Errorf("parseCombatActionPacket: type has unexpected type %v", msg[2].Type())
 	}
 	if msg[3].Type() != MessageElemTypeShort {
-		return nil, fmt.Errorf("parseCombatActionPacket: stun has unexpected type %v", msg[4].Type())
+		return nil, fmt.Errorf("parseCombatActionPacket: stun has unexpected type %v", msg[3].Type())
 	}
 	if msg[4].Type() != MessageElemTypeShort {
-		return nil, fmt.Errorf("parseCombatActionPacket: skillId has unexpected type %v", msg[5].Type())
+		return nil, fmt.Errorf("parseCombatActionPacket: skillId has unexpected type %v", msg[4].Type())
 	}
 	if msg[5].Type() != MessageElemTypeShort {
-		return nil, fmt.Errorf("parseCombatActionPacket: subSkillId has unexpected type %v", msg[6].Type())
+		return nil, fmt.Errorf("parseCombatActionPacket: subSkillId has unexpected type %v", msg[5].Type())
 	}
 	if msg[6].Type() != MessageElemTypeShort {
-		return nil, fmt.Errorf("parseCombatActionPacket: unk1 has unexpected type %v", msg[7].Type())
+		return nil, fmt.Errorf("parseCombatActionPacket: unk1 has unexpected type %v", msg[6].Type())
 	}
 
 	combatActionId := msg[0].Data().(uint32)
@@ -297,6 +311,8 @@ func parseCombatActionPacket(id uint64, msg Message) (*CombatActionPacket, error
 		}
 
 		msg = msg[1:]
+		// Legacy hits have two integers and two position deltas before the hit count.
+		hitCountIndex := 4
 
 		if msg[0].Type() == MessageElemTypeFloat {
 			if msg[1].Type() != MessageElemTypeFloat {
@@ -313,7 +329,6 @@ func parseCombatActionPacket(id uint64, msg Message) (*CombatActionPacket, error
 			msg = msg[3:]
 		} else if msg[0].Type() == MessageElemTypeByte {
 			// isEncrypted, encryptedDataLen, encryptedData
-			// 한국 리전에서 대미지 암호화를 안하고 주는 케이스가 없을듯? flag에 대한 고려는 안해도 될듯
 			if msg[1].Type() != MessageElemTypeInt {
 				return nil, fmt.Errorf("parseCombatActionPacket: hit encryptedDataLen has unexpected type %v", msg[1].Type())
 			}
@@ -323,41 +338,32 @@ func parseCombatActionPacket(id uint64, msg Message) (*CombatActionPacket, error
 			}
 
 			encryptedData := msg[2].Data().([]byte)
-			damage, wound, manaDamage, _ := koreaDamageDecrypt(encryptedData)
-
-			v.Hit.Damage = damage
-			v.Hit.Wound = wound
-			v.Hit.ManaDamage = manaDamage
+			if len(encryptedData) == 0 || uint32(len(encryptedData)) != msg[1].Data().(uint32) {
+				return nil, fmt.Errorf("parseCombatActionPacket: invalid encrypted hit length %d", len(encryptedData))
+			}
+			if v2 {
+				// CN 31030 (2026-12-09) uses an opaque damage block, then one
+				// integer and two position deltas before the multi-hit fields.
+				v.Hit.NeedsHealthDelta = true
+				hitCountIndex = 3
+			} else {
+				if len(encryptedData)%aes.BlockSize != 0 {
+					return nil, fmt.Errorf("parseCombatActionPacket: invalid legacy encrypted hit length %d", len(encryptedData))
+				}
+				v.Hit.Damage, v.Hit.Wound, v.Hit.ManaDamage, _ = koreaDamageDecrypt(encryptedData)
+			}
 
 			msg = msg[3:]
 		} else {
 			return nil, fmt.Errorf("parseCombatActionPacket: hit damage has unexpected type %v", msg[0].Type())
 		}
 
-		if len(msg) >= 2 {
-			// unk1, unk2
-			msg = msg[2:]
-		}
-
-		if len(msg) >= 2 {
-			// x dist, y dist
-			msg = msg[2:]
-		}
-
-		if (options&CombatActionHitOptionsMultiHit) != 0 && len(msg) >= 4 {
+		if (options&CombatActionHitOptionsMultiHit) != 0 && len(msg) >= hitCountIndex+4 {
 			// hit count, unk2, unk3, unk4
-			if msg[0].Type() == MessageElemTypeInt {
-				v.Hit.MultiHitCount = msg[0].Data().(uint32)
+			if msg[hitCountIndex].Type() == MessageElemTypeInt {
+				v.Hit.MultiHitCount = msg[hitCountIndex].Data().(uint32)
 			}
-			msg = msg[4:]
 		}
-
-		if len(msg) >= 5 {
-			// effect flags, delay, attacker id, unk3, attacker id
-			msg = msg[5:]
-		}
-
-		_ = msg
 	}
 
 	/*

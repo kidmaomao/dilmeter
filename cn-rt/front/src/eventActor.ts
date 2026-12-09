@@ -1265,6 +1265,7 @@ export type EntityDamage = {
     Damage: number;
     IsCritical: boolean;
     IsDelayed: boolean;
+    FromHealthDelta?: boolean;
     Conditions: EntityCondition[];
     TargetConditions: EntityCondition[];
     PetId: string; // 펫 공격일 경우

@@ -62,6 +62,8 @@ type eventPublisher struct {
 	partyHydroPierce       map[uint64]int64
 	partyArcana            map[uint64]*partyArcanaState
 	statCache              map[uint64]map[uint32]float64
+	pendingHealthHits      map[uint64]pendingHealthHit
+	healthHitsPrunedAt     time.Time
 	connectionEpoch        uint64
 	lastSentEventAt        time.Time
 	pendingEvents          []event.IEvent
@@ -158,6 +160,11 @@ func (t *eventPublisher) loop() {
 				stats, err := packet.ParseStatUpdatePacket(p.Msg)
 				if err != nil {
 					continue
+				}
+				if damage := t.resolveHealthHit(p.Id, p.At, stats); damage != nil {
+					// Publish the hit before updating HP so existing effective-damage
+					// accounting can match both events in packet order.
+					t.publish(damage)
 				}
 				maximum := 0.0
 				if isPrivate {
@@ -573,7 +580,7 @@ func (t *eventPublisher) loop() {
 				t.publishBossOrbLateConfirmation(p)
 				continue
 
-			case packet.OpcodeCombatActionPack:
+			case packet.OpcodeCombatActionPack, packet.OpcodeCombatActionPackV2:
 				pack, err := packet.ParseCombatActionPackPacket(p)
 				if err != nil {
 					logger.Println("ParseCombatActionPackPacket failed:", err)
@@ -677,6 +684,18 @@ func (t *eventPublisher) loop() {
 						Damage:     damage,
 						IsCritical: isCritical,
 					}
+					if v.Hit.NeedsHealthDelta {
+						if attackerId == 0 {
+							t.trackHealthHit(targetId, p.At, nil)
+						} else {
+							e.FromHealthDelta = true
+							t.trackHealthHit(targetId, p.At, e)
+						}
+						continue
+					}
+					if damage > 0 {
+						t.trackHealthHit(targetId, p.At, nil)
+					}
 					t.publish(e)
 				}
 
@@ -757,6 +776,9 @@ func (t *eventPublisher) loop() {
 					SkillId:   attackSkillId,
 					Damage:    float32(damage),
 					IsDelayed: true,
+				}
+				if damage > 0 {
+					t.trackHealthHit(targetId, p.At, nil)
 				}
 				t.publish(e)
 
@@ -870,6 +892,7 @@ func (t *eventPublisher) publish(e event.IEvent) {
 			// when the values happen to match the previous interval.
 			if id, err := strconv.ParseUint(base.Id, 10, 64); err == nil {
 				delete(t.statCache, id)
+				delete(t.pendingHealthHits, id)
 				for key := range t.bossSkillEvidence {
 					if strings.HasPrefix(key, base.Id+":") {
 						delete(t.bossSkillEvidence, key)
@@ -1100,6 +1123,8 @@ func (t *eventPublisher) beginConnectionEpoch(epoch uint64, at time.Time) {
 	clear(t.bossSkillEvidence)
 	clear(t.recentCooldownSignals)
 	clear(t.statCache)
+	clear(t.pendingHealthHits)
+	t.healthHitsPrunedAt = time.Time{}
 	t.recentSkillActionOrder = t.recentSkillActionOrder[:0]
 	t.Unlock()
 

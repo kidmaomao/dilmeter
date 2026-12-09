@@ -237,7 +237,7 @@
                     <template v-else>
                         <div class="record-primary-metrics">
                             <article>
-                                <span>每秒伤害 DPS</span>
+                                <span>{{ detailSummary.includesHealthDeltaDamage ? "每秒伤害 DPS（含扣血估算）" : "每秒伤害 DPS" }}</span>
                                 <strong>{{ formatNumber(selectedPlayer.totalDPS) }}</strong>
                                 <small>{{ displayName(selectedPlayer.name) }}</small>
                             </article>

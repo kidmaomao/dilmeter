@@ -32,8 +32,10 @@
                 <span class="control-label">{{ $game("\n                    分享角色\n                    ") }}<span
                         class="control-help"
                         tabindex="0"
-                        :title="$game('Boss 进入机制时的溢伤和被动伤害也会计入 DPS；因此累计承伤与角色占比可能超过 Boss 血量和 100%。')"
-                        :aria-label="$game('DPS 溢伤统计说明')"
+                        :title="$game(summary?.includesHealthDeltaDamage
+                            ? '新版命中按目标血量变化估算。锁血、溢伤和缺少血量更新时，统计可能低于游戏显示的伤害。'
+                            : 'Boss 进入机制时的溢伤和被动伤害也会计入 DPS，因此累计承伤与角色占比可能超过 Boss 血量和 100%。')"
+                        :aria-label="$game('DPS 统计口径说明')"
                     ><v-icon icon="mdi-help-circle-outline" size="14" /></span>
                 </span>
                 <select v-model="selectedPlayerId" :disabled="playerOptions.length === 0">
@@ -69,7 +71,7 @@
         <section class="combat-window" :aria-label="$game('详细战斗统计')">
             <header class="window-titlebar">
                 <v-icon icon="mdi-sword-cross" size="15" />
-                <span>{{ $game("详细战斗统计") }}</span>
+                <span>{{ $game(combatReportTitle) }}</span>
                 <v-icon class="window-close" icon="mdi-close-box-outline" size="17" />
             </header>
 
@@ -1991,6 +1993,9 @@ watch(selectedBossId, (next, previous) => {
 });
 
 const summary = shallowRef<BossSummary | null>(null);
+const combatReportTitle = computed(() => summary.value?.includesHealthDeltaDamage
+    ? "详细战斗统计（含扣血估算）"
+    : "详细战斗统计");
 
 function refreshBossSummary(force = false) {
     if (!dpsVisible.value || !selectedBossId.value || selectedBossId.value === "preview-boss") {
@@ -5657,7 +5662,7 @@ function drawShareCanvas(ctx: CanvasRenderingContext2D, width: number, height: n
     ctx.fillText(String.fromCodePoint(0xF0787), 8, 20);
     ctx.fillStyle = "#e7e7e7";
     ctx.font = "700 13px 'Microsoft YaHei', 'Malgun Gothic', sans-serif";
-    ctx.fillText("详细战斗统计", 27, 20);
+    ctx.fillText(gameUiText(combatReportTitle.value), 27, 20);
     ctx.fillStyle = "#777777";
     ctx.font = "16px 'Material Design Icons'";
     ctx.fillText(String.fromCodePoint(0xF0158), width - 21, 21);

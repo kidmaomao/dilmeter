@@ -47,6 +47,7 @@ const (
 	OpcodeSetFinisher         = 31009
 	OpcodeSetFinisher2        = 31010
 	OpcodeCombatActionPack    = 31014
+	OpcodeCombatActionPackV2  = 31030
 	OpcodeCombatAttackRes     = 32001
 	OpcodeEffect              = 37009
 	OpcodeEffectDelayed       = 37013

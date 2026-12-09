@@ -36,6 +36,7 @@ var OpCodeStringMap = map[uint32]string{
 	31009: "OpcodeSetFinisher",
 	31010: "OpcodeSetFinisher2",
 	31014: "OpcodeCombatActionPack",
+	31030: "OpcodeCombatActionPackV2",
 	32001: "OpcodeCombatAttackRes",
 	37009: "OpcodeEffect",
 	37013: "OpcodeEffectDelayed",

@@ -50,6 +50,7 @@ export type eventDamage = eventBase & {
     Damage: number;
     IsCritical: boolean;
     IsDelayed: boolean;
+    FromHealthDelta?: boolean;
 }
 
 export type eventCharacterConditionEnable = eventBase & {

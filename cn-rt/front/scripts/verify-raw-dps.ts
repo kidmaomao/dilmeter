@@ -34,7 +34,7 @@ function hit(at: number, damage: number, skillId: number): TestDamage {
 // decrease. They must still extend the fight and contribute to player DPS.
 const rawDamages = [
     hit(5, 50, 35014),
-    hit(10, 100, 59145),
+    { ...hit(10, 100, 59145), FromHealthDelta: true },
     hit(30, 300, 59145),
     hit(35, 50, 35014),
 ];
@@ -82,5 +82,7 @@ assert.equal(summary.players[0].totalDamage, 500);
 assert.equal(summary.players[0].totalDPS, 500 / 30);
 assert.equal(summary.players[0].skillStats.reduce((sum, skill) => sum + skill.totalHits, 0), 4);
 assert.equal(summary.effectiveBossDamage, 150, "HP accounting must remain reconciled");
+assert.equal(summary.includesHealthDeltaDamage, true, "the report identifies estimated damage");
+assert.equal(buildBossSummary("boss", actorManager as never, [], { startAt: 20, endAt: 35 })?.includesHealthDeltaDamage, false);
 
 process.stdout.write("Raw phase and finishing damage DPS verified.\n");

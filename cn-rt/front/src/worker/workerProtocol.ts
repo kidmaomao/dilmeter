@@ -43,6 +43,7 @@ export type SnapshotDamage = {
     Damage: number;
     IsCritical: boolean;
     IsDelayed: boolean;
+    FromHealthDelta?: boolean;
     Conditions: SnapshotCondition[];
     TargetConditions: SnapshotCondition[];
     PetId: string;

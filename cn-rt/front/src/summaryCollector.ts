@@ -270,6 +270,7 @@ export type BossSummary = {
     totalDamage: number;
     /** Actual selected Boss-body health removed (includes unattributed/system damage). */
     effectiveBossDamage: number;
+    includesHealthDeltaDamage: boolean;
     bossSkillStats: BossSkillStat[];
 };
 
@@ -1129,6 +1130,9 @@ export function buildBossSummary(
         customConditions,
         totalDamage,
         effectiveBossDamage,
+        includesHealthDeltaDamage: bossEntity.takeDamages.some(
+            (damage) => damage.FromHealthDelta && damage.At >= session.startAt && damage.At <= session.endAt,
+        ),
         bossSkillStats,
     };
 }
