@@ -47,7 +47,7 @@ type CombatActionPacketHitInfo struct {
 	Wound            float32
 	ManaDamage       uint32
 	MultiHitCount    uint32
-	NeedsHealthDelta bool // The hit amount is encrypted in the V2 packet.
+	NeedsHealthDelta bool // Selected estimation mode with a CN149 encrypted hit.
 }
 
 type CombatActionType uint8
@@ -76,6 +76,14 @@ const (
 )
 
 func ParseCombatActionPackPacket(p *GamePacket) (*CombatActionPackPacket, error) {
+	return parseCombatActionPackPacket(p, decodeLocalCN149Damage)
+}
+
+func ParseCombatActionPackPacketForHealthEstimate(p *GamePacket) (*CombatActionPackPacket, error) {
+	return parseCombatActionPackPacket(p, nil)
+}
+
+func parseCombatActionPackPacket(p *GamePacket, decodeCN149 func([]byte, *CombatActionPacketHitInfo) error) (*CombatActionPackPacket, error) {
 	msg := p.Msg
 	if len(msg) < 7 {
 		return nil, fmt.Errorf("ParseCombatActionPackPacket: incomplete header")
@@ -172,14 +180,13 @@ func ParseCombatActionPackPacket(p *GamePacket) (*CombatActionPackPacket, error)
 		// 	logger.Println("* msg", i, msg.Type(), msg.String())
 		// }
 
-		subPacket, err := parseCombatActionPacket(id, subMsg, p.Op == OpcodeCombatActionPackV2)
+		subPacket, err := parseCombatActionPacket(id, subMsg, p.Op == OpcodeCombatActionPackV2, decodeCN149)
 		if err != nil {
-			logger.Println("parseCombatActionPacket failed:", err)
-
-			for j, msg := range subMsg {
-				logger.Println("* msg", j, msg.Type(), msg.String())
+			if p.Op == OpcodeCombatActionPackV2 {
+				reportCN149ParseError.Do(func() { logger.Printf("CN149 combat record 0x%04x skipped: %v", uint32(p.Op), err) })
+			} else {
+				logger.Println("parseCombatActionPacket failed:", err)
 			}
-
 			continue
 		}
 
@@ -189,7 +196,7 @@ func ParseCombatActionPackPacket(p *GamePacket) (*CombatActionPackPacket, error)
 	return v, nil
 }
 
-func parseCombatActionPacket(id uint64, msg Message, v2 bool) (*CombatActionPacket, error) {
+func parseCombatActionPacket(id uint64, msg Message, v2 bool, decodeCN149 func([]byte, *CombatActionPacketHitInfo) error) (*CombatActionPacket, error) {
 	origMsg := msg
 	if len(msg) < 7 {
 		return nil, fmt.Errorf("parseCombatActionPacket: incomplete header")
@@ -311,8 +318,15 @@ func parseCombatActionPacket(id uint64, msg Message, v2 bool) (*CombatActionPack
 		}
 
 		msg = msg[1:]
+		if v2 && msg[0].Type() == MessageElemTypeByte {
+			if err := parseCN149Hit(msg, v.Hit, decodeCN149); err != nil {
+				return nil, err
+			}
+			return v, nil
+		}
+
 		// Legacy hits have two integers and two position deltas before the hit count.
-		hitCountIndex := 4
+		const hitCountIndex = 4
 
 		if msg[0].Type() == MessageElemTypeFloat {
 			if msg[1].Type() != MessageElemTypeFloat {
@@ -341,17 +355,10 @@ func parseCombatActionPacket(id uint64, msg Message, v2 bool) (*CombatActionPack
 			if len(encryptedData) == 0 || uint32(len(encryptedData)) != msg[1].Data().(uint32) {
 				return nil, fmt.Errorf("parseCombatActionPacket: invalid encrypted hit length %d", len(encryptedData))
 			}
-			if v2 {
-				// CN 31030 (2026-12-09) uses an opaque damage block, then one
-				// integer and two position deltas before the multi-hit fields.
-				v.Hit.NeedsHealthDelta = true
-				hitCountIndex = 3
-			} else {
-				if len(encryptedData)%aes.BlockSize != 0 {
-					return nil, fmt.Errorf("parseCombatActionPacket: invalid legacy encrypted hit length %d", len(encryptedData))
-				}
-				v.Hit.Damage, v.Hit.Wound, v.Hit.ManaDamage, _ = koreaDamageDecrypt(encryptedData)
+			if len(encryptedData)%aes.BlockSize != 0 {
+				return nil, fmt.Errorf("parseCombatActionPacket: invalid legacy encrypted hit length %d", len(encryptedData))
 			}
+			v.Hit.Damage, v.Hit.Wound, v.Hit.ManaDamage, _ = koreaDamageDecrypt(encryptedData)
 
 			msg = msg[3:]
 		} else {

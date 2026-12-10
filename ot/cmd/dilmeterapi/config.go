@@ -25,6 +25,7 @@ type config struct {
 	AllowRemote              bool     `yaml:"allow_remote"`
 	GameServerNetwork        string   `yaml:"game_server_network"`
 	GameServerPorts          []string `yaml:"game_server_ports"`
+	CN149DamageMode          string   `yaml:"cn149_damage_mode,omitempty"`
 	AcceleratorMode          bool     `yaml:"accelerator_mode"`
 	BuffOverlayLocked        bool     `yaml:"buff_overlay_locked"`
 	BuffOverlayX             int      `yaml:"buff_overlay_x"`

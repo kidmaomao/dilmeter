@@ -46,6 +46,8 @@
 .modern-ui .control-field select { font-weight: 400; height: 34px; width: 100%; min-width: 0; text-overflow: ellipsis; }
 .modern-ui .control-label { font-size: 13px; gap: 6px; }
 .modern-ui .only-boss-switch { height: 34px; flex: 0 0 auto; }
+.modern-ui .report-controls > .cn149-mode-trigger { margin-inline-start: auto; }
+.modern-ui .report-controls > .cn149-mode-trigger + .team-chart-button { margin-left: 0; }
 .modern-ui .report-actions { margin-left: auto; gap: 7px; flex-wrap: wrap; }
 .modern-ui .notice-line { border-radius: 6px; padding: 8px 12px; font-size: 12px; margin-bottom: 10px; }
 .modern-ui .combat-window { height: auto; min-height: 540px; border: 0; overflow: visible; }
@@ -328,6 +330,7 @@
     .modern-ui .app-toolbar .v-spacer { display: none; }
     .modern-ui .app-toolbar .v-toolbar-title { flex: 0 0 auto; }
     .modern-ui .app-toolbar-controls { flex: 1 1 100%; }
+    .modern-ui .report-controls > .cn149-mode-trigger { margin-inline-start: 0; }
     .modern-ui .report-actions { margin-left: 0; }
     .modern-ui :where(.reminder-layout, .team-reminders-layout) { grid-template-columns: 180px minmax(0, 1fr); }
     .modern-ui .reminder-settings-page { padding: 14px; }

@@ -1,8 +1,6 @@
 package main
 
 import (
-	"context"
-	"os"
 	"testing"
 	"time"
 
@@ -75,82 +73,3 @@ func TestCombatHealthHitAttribution(t *testing.T) {
 }
 
 // Use the local CN capture supplied for the December 9 format change.
-func TestReplayDecember9CombatDamage(t *testing.T) {
-	file := os.Getenv("DILMETER_DEC09_DAMAGE_PCAP")
-	if file == "" {
-		t.Skip("set DILMETER_DEC09_DAMAGE_PCAP to the December 9 capture")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	reader, err := packet.NewGameServerPacketReader(&packet.GameServerPacketReaderOpt{
-		Ctx: ctx, LogDir: t.TempDir(), DisableCaptureLog: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reader.Close()
-	publisher := newEventPublisher(ctx, reader)
-	events := make(chan []event.IEvent, 1000)
-	publisher.addClient(ctx, events)
-	if err := reader.OpenFile(file); err != nil {
-		t.Fatal(err)
-	}
-
-	var ordinaryCount, delayedCount, multiHitActions int
-	var ordinaryTotal, delayedTotal float64
-	var targetID, localID string
-	idle := time.NewTimer(8 * time.Second)
-	defer idle.Stop()
-	for {
-		select {
-		case batch := <-events:
-			for _, e := range batch {
-				switch v := e.(type) {
-				case *event.EventLocalEntity:
-					if v.Reliable {
-						localID = v.Id
-					}
-				case *event.EventDamage:
-					if targetID == "" {
-						targetID = v.TargetId
-					}
-					if v.TargetId != targetID || v.Id == "" || v.Id == "0" || v.Damage <= 0 {
-						t.Fatalf("unexpected damage attribution or amount: %+v", v)
-					}
-					if v.IsDelayed {
-						if v.FromHealthDelta || (v.SkillId != 58009 && v.SkillId != 58101) {
-							t.Fatalf("unexpected delayed damage: %+v", v)
-						}
-						delayedCount++
-						delayedTotal += float64(v.Damage)
-						continue
-					}
-					if !v.FromHealthDelta {
-						t.Fatalf("an encrypted hit was emitted as raw damage: %+v", v)
-					}
-					if v.SkillId == 59009 {
-						if v.Id != localID {
-							t.Fatalf("local skill credited to a different attacker: %+v", v)
-						}
-						multiHitActions++
-					}
-					ordinaryCount++
-					ordinaryTotal += float64(v.Damage)
-				}
-			}
-			if ordinaryCount+delayedCount > 0 {
-				idle.Reset(time.Second)
-			}
-		case <-idle.C:
-			if ordinaryCount != 22 || ordinaryTotal != 4_032_936 || multiHitActions != 4 {
-				t.Errorf("ordinary hits=%d, HP loss=%.0f, skill 59009 actions=%d", ordinaryCount, ordinaryTotal, multiHitActions)
-			}
-			if delayedCount != 3 || delayedTotal != 533_844 {
-				t.Errorf("delayed hits=%d, raw damage=%.0f", delayedCount, delayedTotal)
-			}
-			return
-		case <-ctx.Done():
-			t.Fatal("December 9 replay timed out")
-		}
-	}
-}

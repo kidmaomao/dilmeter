@@ -37,7 +37,7 @@ var logger = util.NewLogger("dilmeterapi")
 var packetLogFilename = ""
 var BuildVariant = "release"
 var AppName = "DilmeterCN"
-var AppVersion = "1.6.9"
+var AppVersion = "1.6.10"
 var resourcePackSessionVersion = time.Now().Unix()
 
 func main() {
@@ -78,6 +78,7 @@ func run(ctx context.Context, cfg config) (*packet.GameServerPacketReader, *even
 	}
 
 	pub := newEventPublisher(ctx, r)
+	pub.setCN149DamageMode(initialCN149DamageMode(cn149DamageMode(cfg.CN149DamageMode), packet.HasCN149DamageConfig()))
 	startNativeReminderRuntime(ctx, pub)
 
 	// packet writer (for debug)
@@ -92,7 +93,7 @@ func run(ctx context.Context, cfg config) (*packet.GameServerPacketReader, *even
 		}
 	}()
 
-	startWebsocketServer(ctx, cfg, func(ws *websocket.Conn) {
+	startWebsocketServer(ctx, cfg, pub, func(ws *websocket.Conn) {
 		logger.Printf("Client connected from %s", ws.RemoteAddr())
 
 		wsCtx, wsCtxCancel := context.WithCancel(ws.Request().Context())
@@ -153,7 +154,7 @@ func run(ctx context.Context, cfg config) (*packet.GameServerPacketReader, *even
 	return r, pub
 }
 
-func startWebsocketServer(ctx context.Context, cfg config, newClientCb func(*websocket.Conn)) {
+func startWebsocketServer(ctx context.Context, cfg config, pub *eventPublisher, newClientCb func(*websocket.Conn)) {
 	remote, err := url.Parse("https://mabires.pril.cc")
 	if err != nil {
 		panic(err)
@@ -185,6 +186,8 @@ func startWebsocketServer(ctx context.Context, cfg config, newClientCb func(*web
 	mux.HandleFunc("/api/log_cleanup", handleLogCleanup)
 	mux.HandleFunc("/api/data_management", handleDataManagement)
 	mux.HandleFunc("/api/dps_recording", handleDPSRecording)
+	mux.HandleFunc("/api/cn149_damage_mode", pub.handleCN149DamageMode)
+	mux.HandleFunc("/api/cn149_device_code", handleCN149DeviceCode)
 	mux.HandleFunc("/api/build_time", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
 		w.Write([]byte(BuildTime))

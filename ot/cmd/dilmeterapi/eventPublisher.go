@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gitlab.com/prilus/mabidilmeter/lib/event"
@@ -64,6 +65,8 @@ type eventPublisher struct {
 	statCache              map[uint64]map[uint32]float64
 	pendingHealthHits      map[uint64]pendingHealthHit
 	healthHitsPrunedAt     time.Time
+	cn149DamageMode        atomic.Pointer[cn149DamageMode]
+	cn149DamageModeMu      sync.Mutex
 	connectionEpoch        uint64
 	lastSentEventAt        time.Time
 	pendingEvents          []event.IEvent
@@ -103,6 +106,7 @@ func newEventPublisher(ctx context.Context, r *packet.GameServerPacketReader) *e
 
 func (t *eventPublisher) loop() {
 	debug := false
+	var previousDamageMode *cn149DamageMode
 	eventFlushTicker := time.NewTicker(_EVENT_FLUSH_INTERVAL / 2)
 
 	for {
@@ -110,6 +114,21 @@ func (t *eventPublisher) loop() {
 		case <-t.ctx.Done():
 			return
 		case p := <-t.r.PacketCh():
+			damageMode := t.cn149DamageMode.Load()
+			estimateCN149 := damageMode != nil && *damageMode == cn149DamageEstimate
+			if damageMode != previousDamageMode {
+				t.Lock()
+				clear(t.pendingHealthHits)
+				t.healthHitsPrunedAt = time.Time{}
+				if estimateCN149 {
+					// Start with a fresh HP sample so hits before the switch cannot enter the estimate.
+					for _, stats := range t.statCache {
+						delete(stats, combatHealthStatID)
+					}
+				}
+				t.Unlock()
+				previousDamageMode = damageMode
+			}
 			if p.ConnectionEpoch != 0 && p.ConnectionEpoch != t.connectionEpoch {
 				t.beginConnectionEpoch(p.ConnectionEpoch, p.At)
 			}
@@ -161,10 +180,11 @@ func (t *eventPublisher) loop() {
 				if err != nil {
 					continue
 				}
-				if damage := t.resolveHealthHit(p.Id, p.At, stats); damage != nil {
-					// Publish the hit before updating HP so existing effective-damage
-					// accounting can match both events in packet order.
-					t.publish(damage)
+				if estimateCN149 {
+					if damage := t.resolveHealthHit(p.Id, p.At, stats); damage != nil {
+						// Publish before updating HP so the existing effective-damage accounting can pair the events.
+						t.publish(damage)
+					}
 				}
 				maximum := 0.0
 				if isPrivate {
@@ -581,7 +601,11 @@ func (t *eventPublisher) loop() {
 				continue
 
 			case packet.OpcodeCombatActionPack, packet.OpcodeCombatActionPackV2:
-				pack, err := packet.ParseCombatActionPackPacket(p)
+				parse := packet.ParseCombatActionPackPacket
+				if estimateCN149 {
+					parse = packet.ParseCombatActionPackPacketForHealthEstimate
+				}
+				pack, err := parse(p)
 				if err != nil {
 					logger.Println("ParseCombatActionPackPacket failed:", err)
 					continue
@@ -669,6 +693,12 @@ func (t *eventPublisher) loop() {
 
 					// 방어자
 					targetId := v.EntityId
+					if p.Op == packet.OpcodeCombatActionPackV2 && attackerId == 0 {
+						if estimateCN149 {
+							t.trackHealthHit(targetId, p.At, nil)
+						}
+						continue
+					}
 					damage := v.Hit.Damage
 					isCritical := v.Hit.Options&0x1 != 0
 
@@ -685,15 +715,11 @@ func (t *eventPublisher) loop() {
 						IsCritical: isCritical,
 					}
 					if v.Hit.NeedsHealthDelta {
-						if attackerId == 0 {
-							t.trackHealthHit(targetId, p.At, nil)
-						} else {
-							e.FromHealthDelta = true
-							t.trackHealthHit(targetId, p.At, e)
-						}
+						e.FromHealthDelta = true
+						t.trackHealthHit(targetId, p.At, e)
 						continue
 					}
-					if damage > 0 {
+					if estimateCN149 && damage > 0 {
 						t.trackHealthHit(targetId, p.At, nil)
 					}
 					t.publish(e)
@@ -777,7 +803,7 @@ func (t *eventPublisher) loop() {
 					Damage:    float32(damage),
 					IsDelayed: true,
 				}
-				if damage > 0 {
+				if estimateCN149 && damage > 0 {
 					t.trackHealthHit(targetId, p.At, nil)
 				}
 				t.publish(e)

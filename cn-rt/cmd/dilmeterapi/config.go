@@ -24,6 +24,7 @@ type config struct {
 	AutoConnect              bool   `yaml:"auto_connect"`
 	AllowRemote              bool   `yaml:"allow_remote"`
 	GameServer               string `yaml:"game_server"`
+	CN149DamageMode          string `yaml:"cn149_damage_mode,omitempty"`
 	AcceleratorMode          bool   `yaml:"accelerator_mode"`
 	BuffOverlayLocked        bool   `yaml:"buff_overlay_locked"`
 	BuffOverlayX             int    `yaml:"buff_overlay_x"`

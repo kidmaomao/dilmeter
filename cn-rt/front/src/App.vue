@@ -105,6 +105,9 @@
                 @view-records="recordBrowserOpen = true"
                 @clear-data="clearData"
             >
+                <template #damage-source>
+                    <CombatDamageModeControl v-if="!isStandalone && !isDesignPreview && !isRecordReplay" />
+                </template>
                 <template #team-reminders="{ active }">
                     <HealerMonitorPanel v-if="!isStandalone" embedded :open="active" :is-record-replay="isRecordReplay" />
                 </template>
@@ -269,6 +272,7 @@ import {
     parseBattleRecord,
 } from "@/battleRecord";
 import AuthorNoticeButton from "@/components/AuthorNoticeButton.vue";
+import CombatDamageModeControl from "@/components/CombatDamageModeControl.vue";
 import GameDpsReport from "@/components/GameDpsReport.vue";
 import ObsEffectsSwitch from "@/components/ObsEffectsSwitch.vue";
 import BuffOverlay from "@/components/BuffOverlay.vue";
@@ -342,7 +346,7 @@ interface GameServerSettings {
 
 export default defineComponent({
     name: "App",
-    components: { AuthorNoticeButton, ObsEffectsSwitch, ReminderHelpTooltip, GameDpsReport, BuffOverlay, DebuffOverlay, SkillCooldownOverlay, LogCleanupDialog, BattleRecordBrowser, HealerMonitorPanel, HealerOverlay },
+    components: { AuthorNoticeButton, CombatDamageModeControl, ObsEffectsSwitch, ReminderHelpTooltip, GameDpsReport, BuffOverlay, DebuffOverlay, SkillCooldownOverlay, LogCleanupDialog, BattleRecordBrowser, HealerMonitorPanel, HealerOverlay },
     setup() {
         const db = inject("db") as any;
         const region = inject("region") as any;

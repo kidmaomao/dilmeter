@@ -121,12 +121,13 @@ type EventDamage struct {
 	EventBase
 	// AtMs keeps packet precision for mechanics whose repeated hit packets must
 	// be grouped. At remains for backwards-compatible NDJSON imports.
-	AtMs            int64
-	TargetId        string
-	SkillId         uint16
-	Damage          float32
-	IsCritical      bool
-	IsDelayed       bool
+	AtMs       int64
+	TargetId   string
+	SkillId    uint16
+	Damage     float32
+	IsCritical bool
+	IsDelayed  bool
+	// FromHealthDelta identifies damage inferred from target HP changes.
 	FromHealthDelta bool `json:",omitempty"`
 }
 

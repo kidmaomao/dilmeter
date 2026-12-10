@@ -106,6 +106,9 @@
                 @view-records="recordBrowserOpen = true"
                 @clear-data="clearData"
             >
+                <template #damage-source>
+                    <CombatDamageModeControl v-if="!isStandalone && !isDesignPreview && !isRecordReplay" :translate="$ui" />
+                </template>
                 <template #team-reminders="{ active }">
                     <HealerMonitorPanel v-if="!isStandalone" embedded :open="active" :is-record-replay="isRecordReplay" />
                 </template>
@@ -294,6 +297,7 @@ import {
     parseBattleRecord,
 } from "@/battleRecord";
 import AuthorNoticeButton from "@/components/AuthorNoticeButton.vue";
+import CombatDamageModeControl from "@/components/CombatDamageModeControl.vue";
 import GameDpsReport from "@/components/GameDpsReport.vue";
 import BuffOverlay from "@/components/BuffOverlay.vue";
 import DebuffOverlay from "@/components/DebuffOverlay.vue";
@@ -364,7 +368,7 @@ const defaultServerPorts = ["11020", "11021", "11023"];
 
 export default defineComponent({
     name: "App",
-    components: { AuthorNoticeButton, LanguageResourceSettings, ReminderHelpTooltip, GameDpsReport, BuffOverlay, DebuffOverlay, SkillCooldownOverlay, LogCleanupDialog, BattleRecordBrowser, HealerMonitorPanel, HealerOverlay },
+    components: { AuthorNoticeButton, CombatDamageModeControl, LanguageResourceSettings, ReminderHelpTooltip, GameDpsReport, BuffOverlay, DebuffOverlay, SkillCooldownOverlay, LogCleanupDialog, BattleRecordBrowser, HealerMonitorPanel, HealerOverlay },
     setup() {
         const db = inject("db") as any;
         const region = inject("region") as any;

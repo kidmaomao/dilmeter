@@ -39,7 +39,7 @@
                         class="control-help"
                         tabindex="0"
                         :title="summary?.includesHealthDeltaDamage
-                            ? '新版命中按目标血量变化估算。锁血、溢伤和缺少血量更新时，统计可能低于游戏显示的伤害。'
+                            ? '这份战斗记录含扣血估算。锁血、溢伤或缺少血量更新时，统计可能低于游戏显示的伤害。'
                             : 'Boss 进入机制时的溢伤和被动伤害也会计入 DPS，因此累计承伤与角色占比可能超过 Boss 血量和 100%。'"
                         aria-label="DPS 统计口径说明"
                     ><v-icon icon="mdi-help-circle-outline" size="14" /></span>
@@ -49,6 +49,7 @@
                     <option v-for="player in playerOptions" :key="player.entityId" :value="player.entityId">{{ player.label }}</option>
                 </select>
             </label>
+            <slot name="damage-source" />
             <button
                 v-if="dpsVisible"
                 type="button"
@@ -2114,7 +2115,7 @@ watch(selectedBossId, (next, previous) => {
 
 const summary = shallowRef<BossSummary | null>(null);
 const combatReportTitle = computed(() => summary.value?.includesHealthDeltaDamage
-    ? "详细战斗统计（含扣血估算）"
+    ? "详细战斗统计（含扣血估算，可能不准确）"
     : "详细战斗统计");
 
 function refreshBossSummary(force = false) {
