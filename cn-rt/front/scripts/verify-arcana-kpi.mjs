@@ -220,6 +220,17 @@ try {
     assert.equal(metric(partyHydro, "hydro-full").value, 50, "public party Hydro geometry retains its owner and does not borrow self samples");
     assert.equal(metric(partyHydro, "hydro-full").samples, 2);
     const hydroReport = (signals) => build({ ...input, jobName: "流星射手", arcanaSignals: signals });
+    const torrent = (cast, count, extra = {}) => hydroSignal(cast, cast + .05, 40, { Signal: "hydro-torrent-sample", Count: count, ...extra });
+    const torrentSignals = [torrent(4, 1), torrent(5, 3), torrent(6, 5), torrent(7, 7), torrent(8, 7)];
+    const torrentReport = hydroReport([...torrentSignals, torrentSignals[1], torrent(9, 9), torrent(11, 7),
+        torrent(21, 7, { TargetId: "another" }), torrent(22, 5, { Id: "teammate" }), torrent(23, 3, { Complete: false })]);
+    assert.equal(metric(torrentReport, "hydro-full"), undefined, "torrent-only casts never lower normal full-charge rate");
+    assert.equal(metric(torrentReport, "hydro-torrent-full").value, 50);
+    assert.equal(metric(torrentReport, "hydro-torrent-full").samples, 4, "flow grants and duplicate feedback are not additional spends");
+    assert.equal(metric(hydroReport([torrent(4, 1)]), "hydro-torrent-full").value, null);
+    const mixedFlow = partyStinger([], [...hydroSignals, ...torrentSignals, torrent(7, 5)].map((s) => ({ ...s, Id: "teammate" })));
+    assert.equal(metric(mixedFlow, "hydro-full").samples, 2);
+    assert.equal(metric(mixedFlow, "hydro-torrent-full").samples, 3, "exclude conflicting multihit feedback");
     const hydroFull = metric(hydroReport([...hydroSignals, hydroSignals[0], hydroSignal(9, 21, 7.5),
         hydroSignal(4, 4.6, 7.5, { Id: "other" }), hydroSignal(5, 5.6, 7.5, { TargetId: "other-boss" }),
         hydroSignal(6, 6.6, 7.5, { Complete: false }), hydroSignal(7, 7.6, NaN), hydroSignal(31, 31.6, 7.5)]), "hydro-full");
@@ -470,11 +481,12 @@ try {
     assert.equal(manager.statUpdates.length, 0); assert.equal(manager.kpiAimSamples.length, 0);
     assert.equal(manager.arcanaSignals.length, 0);
     const hydroSnapshot = buildEventSnapshot([appearance("player", 8001), appearance("boss", 7601),
-        ...hydroSignals, damage(1), damage(30)].map(JSON.stringify).join("\n"));
+        ...hydroSignals, ...torrentSignals, damage(1), damage(30)].map(JSON.stringify).join("\n"));
     hydrateFromSnapshot(hydroSnapshot, manager, collector);
     const hydroRecord = parseBattleRecord(JSON.stringify(createBattleRecord(manager, collector, "boss", "player", { bossName: "test" })));
-    assert.deepEqual(hydroRecord.snapshot.arcanaSignals, hydroSignals, "raw charge geometry survives worker import and battle export exactly");
+    assert.deepEqual(hydroRecord.snapshot.arcanaSignals, [...hydroSignals, ...torrentSignals], "raw charge geometry survives worker import and battle export exactly");
     hydrateFromSnapshot(hydroRecord.snapshot, manager, collector);
+    assert.equal(metric(hydroReport(manager.arcanaSignals), "hydro-torrent-full").value, 50);
     assert.equal(metric(hydroReport(manager.arcanaSignals), "hydro-full").samples, 2);
     assert.equal(metric(hydroReport(manager.arcanaSignals), "hydro-full").value, 50);
     const darkActions = [action(59045, 1, { Sequence: 10 }), action(59045, 20, { Sequence: 30 }), action(59045, 30, { Sequence: 50 }),

@@ -43,9 +43,6 @@ type nativePerlonRuntime struct {
 	ReleaseAreaWarningUntilMs int64
 }
 
-// 37011/967/1 is the tornado deployment, not a hit. The capture contains
-// 63 deployments with a 1000 ms startup and 3000 ms initial lifetime. Later
-// 967/4/6 packets move/split the same tornado and must not restart the warning.
 // Use the same notice phrases with either Chinese script.
 var perlonNoticeScript = strings.NewReplacer(
 	"滿", "满", "個", "个", "間", "间", "爾", "尔", "開", "开",
@@ -63,16 +60,16 @@ func (t *eventPublisher) publishPerlonPacket(p *packet.GamePacket) {
 	duration := int64(0)
 	if p.Op == packet.OpCode(37011) {
 		m := p.Msg
-		types := []packet.MessageElemType{3, 3, 4, 5, 5, 5, 3, 3}
-		if len(m) != len(types) {
+		if !bossSkillMessageTypes(m,
+			packet.MessageElemTypeInt, packet.MessageElemTypeInt, packet.MessageElemTypeLong,
+			packet.MessageElemTypeFloat, packet.MessageElemTypeFloat, packet.MessageElemTypeFloat,
+			packet.MessageElemTypeInt, packet.MessageElemTypeInt,
+		) {
 			return
 		}
-		for i, typ := range types {
-			if m[i].Type() != typ {
-				return
-			}
-		}
-		if m[0].Data().(uint32) != 967 || m[1].Data().(uint32) != 1 {
+		// The December 11 CN capture uses 968. Phase 1 starts the warning on either ID.
+		effectID := m[0].Data().(uint32)
+		if (effectID != 967 && effectID != 968) || m[1].Data().(uint32) != 1 {
 			return
 		}
 		entity := t.entityCache[p.Id]

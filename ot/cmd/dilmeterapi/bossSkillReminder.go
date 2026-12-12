@@ -405,6 +405,19 @@ func (publisher *eventPublisher) publishBossSkillPacket(p *packet.GamePacket) {
 			publisher.publishBossSkillCast(p, p.Id, skill, 0, true)
 		}
 
+	case packet.OpCode(45042):
+		m := p.Msg
+		if !bossSkillMessageTypes(m, packet.MessageElemTypeShort, packet.MessageElemTypeByte,
+			packet.MessageElemTypeFloat, packet.MessageElemTypeFloat, packet.MessageElemTypeFloat, packet.MessageElemTypeFloat,
+		) || m[0].Data().(uint16) != 52414 || m[1].Data().(uint8) != 0 {
+			return
+		}
+		// The Dec 11 shard's Split Conflict cast precedes its first execution by about 4.1 seconds.
+		fragment := publisher.entityCache[p.Id]
+		if fragment != nil && fragment.EntityInfo != nil && fragment.RaceId >= 7616 && fragment.RaceId <= 7620 {
+			publisher.publishBossSkillCast(p, p.Id, 52414, 0, true)
+		}
+
 	case packet.OpCode(0xafe7), packet.OpCode(0xafe8), packet.OpCode(0xafef), packet.OpCode(0xaff0):
 		if len(p.Msg) < 2 || p.Msg[0] == nil || p.Msg[1] == nil || p.Msg[0].Type() != packet.MessageElemTypeShort || p.Msg[1].Type() != packet.MessageElemTypeByte || p.Msg[1].Data().(uint8) != 0 {
 			return
@@ -426,11 +439,14 @@ func (publisher *eventPublisher) mielSkillStartup(p *packet.GamePacket) (uint16,
 		p.Msg[0].Data().(uint32) == 280 && p.Msg[1].Data().(uint32) == 4 && p.Msg[2].Data().(uint8) == 1 && p.Msg[3].Data().(uint16) == 0 && p.Msg[4].Data().(uint16) == 0 {
 		return 52402, true
 	}
-	// Effect 891 phase 1 carries the landing area and wind-up durations.
-	// Phase 3 is landing: triggering there recreates the late-alert bug.
+	// Phase 1 carries the landing area and wind-up durations on both effect IDs.
+	// Phase 3 marks landing.
 	if p.Op == 37011 && bossSkillMessageTypes(p.Msg, packet.MessageElemTypeInt, packet.MessageElemTypeInt, packet.MessageElemTypeFloat, packet.MessageElemTypeFloat, packet.MessageElemTypeInt, packet.MessageElemTypeInt, packet.MessageElemTypeInt, packet.MessageElemTypeFloat, packet.MessageElemTypeFloat) &&
-		p.Msg[0].Data().(uint32) == 891 && p.Msg[1].Data().(uint32) == 1 {
-		return 52404, true
+		p.Msg[1].Data().(uint32) == 1 {
+		effectID := p.Msg[0].Data().(uint32)
+		if effectID == 891 || effectID == 892 {
+			return 52404, true
+		}
 	}
 	return 0, false
 }
@@ -516,7 +532,12 @@ func (publisher *eventPublisher) publishBossSkillCast(p *packet.GamePacket, sour
 	if castHeader {
 		// A fresh startup may immediately follow the previous cast's last
 		// impact. Deduplicate against startups, not against that impact.
-		if exists && ((previous.HeaderAtMs > 0 && atMs-previous.HeaderAtMs < 500) ||
+		mergeWindowMs := int64(500)
+		if skill == 52306 && p.Op == 28002 {
+			// Petak's pose arrives up to one second after 871/1 on the same charge.
+			mergeWindowMs = 1200
+		}
+		if exists && ((previous.HeaderAtMs > 0 && atMs-previous.HeaderAtMs < mergeWindowMs) ||
 			(bossSkillConfirmationWindow(entity.RaceId, skill) == 300000 && atMs-previous.LastAtMs < 500)) {
 			return
 		}

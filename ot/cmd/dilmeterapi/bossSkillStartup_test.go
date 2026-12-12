@@ -24,9 +24,16 @@ func mielStartupTestPacket(skill uint16, at int64) *packet.GamePacket {
 
 func TestMielSkillStartupBeforeImpact(t *testing.T) {
 	for _, race := range []uint32{7603, 7615} {
-		for _, skill := range []uint16{52402, 52404} {
+		for _, form := range []struct {
+			skill  uint16
+			effect uint32
+		}{{52402, 0}, {52404, 891}, {52404, 892}} {
+			skill := form.skill
 			publisher := &eventPublisher{ctx: context.Background(), entityCache: entityCache{900: {EntityInfo: &packet.EntityInfo{Id: 900, RaceId: race}}}, lastSentEventAt: time.Now()}
 			p := mielStartupTestPacket(skill, 100000)
+			if form.effect != 0 {
+				p.Msg[0] = packet.NewMessageElemInt(form.effect)
+			}
 			publisher.publishBossSkillPacket(p)
 			if len(publisher.pendingEvents) != 1 {
 				t.Fatalf("race %d skill %d: startup did not fire before any combat record", race, skill)
@@ -75,6 +82,50 @@ func TestMielSkillStartupBeforeImpact(t *testing.T) {
 			if len(publisher.pendingEvents) != 3 {
 				t.Fatal("missing startup muted a later execution fallback")
 			}
+		}
+	}
+}
+
+func TestRemorseSplitShardStartupAndExecutionFallback(t *testing.T) {
+	p := newSkillTestPublisher()
+	p.lastSentEventAt = time.Now()
+	p.entityCache[900] = &entityInfoExtend{EntityInfo: &packet.EntityInfo{Id: 900, RaceId: 7615}}
+	p.entityCache[901] = &entityInfoExtend{EntityInfo: &packet.EntityInfo{Id: 901, RaceId: 7616, OwnerId: 900}}
+	p.entityCache[902] = &entityInfoExtend{EntityInfo: &packet.EntityInfo{Id: 902, RaceId: 7617, OwnerId: 900}}
+	wire := divineSwordDeployPacket(time.UnixMilli(100000), 901)
+	wire.Op = 45042
+	wire.Msg[0] = packet.NewMessageElemShort(52414)
+
+	for _, mutate := range []func(*packet.GamePacket){
+		func(p *packet.GamePacket) { p.Msg = p.Msg[:2] },
+		func(p *packet.GamePacket) { p.Msg[0] = packet.NewMessageElemShort(52411) },
+		func(p *packet.GamePacket) { p.Msg[1] = packet.NewMessageElemByte(1) },
+		func(p *packet.GamePacket) { p.Id = 900 },
+	} {
+		bad := *wire
+		bad.Msg = append(packet.Message(nil), wire.Msg...)
+		mutate(&bad)
+		p.publishBossSkillPacket(&bad)
+	}
+	if len(p.pendingEvents) != 0 {
+		t.Fatal("unverified short form, skill, phase or source matched")
+	}
+
+	p.publishBossSkillPacket(wire)
+	wire.Id = 902
+	wire.At = time.UnixMilli(100005)
+	p.publishBossSkillPacket(wire)
+	wire.At = time.UnixMilli(104120)
+	p.publishBossSkillCast(wire, 900, 52414, 1, false)
+	wire.At = time.UnixMilli(110230)
+	p.publishBossSkillCast(wire, 900, 52414, 2, false)
+	if len(p.pendingEvents) != 2 {
+		t.Fatalf("want a single startup and a later execution fallback, got %d events", len(p.pendingEvents))
+	}
+	for i, at := range []int64{100000, 110230} {
+		cast := p.pendingEvents[i].(*event.EventBossSkillCast)
+		if cast.Id != "900" || cast.SkillId != 52414 || cast.AtMs != at {
+			t.Fatalf("unexpected cast: %+v", cast)
 		}
 	}
 }

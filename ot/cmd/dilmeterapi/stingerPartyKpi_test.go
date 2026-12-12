@@ -229,3 +229,109 @@ func TestReplayPartyStingerCapture(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdatedHydroModes(t *testing.T) {
+	b, i, l, s := packet.NewMessageElemByte, packet.NewMessageElemInt, packet.NewMessageElemLong, packet.NewMessageElemString
+	delay := packet.Message{i(500), i(825), b(0), b(1)}
+	flow := packet.Message{b(1), i(1224), l(9100), s("MCSTMAX:2:3;"), l(101), s(""), s("")}
+	for _, tc := range []struct {
+		name           string
+		hits, interval uint32
+		want           string
+	}{
+		{"ordinary", 1, 0, "hydro-charge-sample"}, {"flow", 1, 0, "hydro-torrent-sample"},
+		{"one", 3, 100, "hydro-torrent-sample"}, {"two", 5, 100, "hydro-torrent-sample"}, {"three", 7, 100, "hydro-torrent-sample"},
+		{"ambiguous", 1, 0, ""}, {"foreign", 1, 0, ""}, {"stale", 1, 0, ""}, {"conflict", 1, 0, ""}, {"bad-tail", 7, 0, ""},
+		{"bad-type", 7, 100, ""}, {"invalid", 4, 100, ""}, {"cancel", 7, 100, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPartyStingerTestPublisher()
+			send := func(op packet.OpCode, at int64, m packet.Message) {
+				p.publishStingerPacket(&packet.GamePacket{Id: 101, Op: op, At: time.UnixMilli(at), Msg: m})
+			}
+			send(37011, 1000, partyHydroStart())
+			if tc.name == "ordinary" || tc.name == "conflict" {
+				send(37013, 1001, delay)
+			}
+			switch tc.name {
+			case "flow", "conflict":
+				send(41000, 1499, flow)
+			case "foreign":
+				wrong := append(packet.Message{}, flow...)
+				wrong[4] = l(102)
+				send(41000, 1499, wrong)
+			case "stale":
+				send(41000, 1100, flow)
+			case "cancel":
+				send(28006, 1100, packet.Message{b(0)})
+			}
+			m := append(hydroTestRelease(200, 40), i(tc.hits), i(tc.interval))
+			if tc.name == "bad-type" {
+				m[16] = b(100)
+			}
+			send(37011, 1500, m)
+			send(37011, 1500, m)
+			if tc.want == "" {
+				if len(p.pendingEvents) > 0 {
+					t.Fatal("unexpected release")
+				}
+				return
+			}
+			if len(p.pendingEvents) != 1 {
+				t.Fatalf("releases=%d", len(p.pendingEvents))
+			}
+			got := p.pendingEvents[0].(*event.EventArcanaSignal)
+			if got.Id != "101" || got.TargetId != "200" || got.CastAtMs != 1000 || !got.Complete || got.Signal != tc.want || got.Count != tc.hits {
+				t.Fatalf("unexpected release: %+v", got)
+			}
+		})
+	}
+}
+
+func TestHydroBeforeAppearanceRequiresMatchingPlayerHit(t *testing.T) {
+	for _, scenario := range []string{"match", "other-target", "other-hits", "late", "non-player", "other-actor", "pet", "reset"} {
+		t.Run(scenario, func(t *testing.T) {
+			p := newPartyStingerTestPublisher()
+			id := uint64(999)
+			if scenario == "pet" {
+				id = 103
+			}
+			msg := append(hydroTestRelease(200, 40), packet.NewMessageElemInt(7), packet.NewMessageElemInt(100))
+			p.publishStingerPacket(&packet.GamePacket{Id: id, Op: 37011, At: time.UnixMilli(1000), Msg: partyHydroStart()})
+			p.publishStingerPacket(&packet.GamePacket{Id: id, Op: 37011, At: time.UnixMilli(1010), Msg: msg})
+			if len(p.pendingEvents) != 0 {
+				t.Fatal("unconfirmed actor emitted a release")
+			}
+			at := int64(1018)
+			actor := &packet.CombatActionPacket{EntityId: id, SkillId: 59061, Type: 0x42, Attacker: &packet.CombatActionPacketAttackerInfo{}}
+			hit := &packet.CombatActionPacket{EntityId: 200, Hit: &packet.CombatActionPacketHitInfo{MultiHitCount: 7}}
+			switch scenario {
+			case "other-target":
+				hit.EntityId++
+			case "other-hits":
+				hit.Hit.MultiHitCount = 5
+			case "late":
+				at += 1000
+			case "non-player":
+				actor.Type = 2
+			case "other-actor":
+				actor.EntityId++
+			case "reset":
+				p.beginConnectionEpoch(1, time.UnixMilli(1012))
+			}
+			pack := &packet.CombatActionPackPacket{CombatActionId: 12, SubPackets: []*packet.CombatActionPacket{actor, hit}}
+			for n := 0; n < 2; n++ {
+				p.observePartyArcanaCombat(&packet.GamePacket{At: time.UnixMilli(at)}, pack)
+			}
+			count := 0
+			for _, raw := range p.pendingEvents {
+				if sig, ok := raw.(*event.EventArcanaSignal); ok && sig.Signal == "hydro-torrent-sample" {
+					count++
+				}
+			}
+			if (scenario == "match" && count != 1) || (scenario != "match" && count != 0) {
+				t.Fatalf("samples=%d", count)
+			}
+		})
+	}
+}

@@ -53,6 +53,7 @@ func TestBossStartupCompletionPhasesDoNotRestart(t *testing.T) {
 		{7600, 28002, packet.Message{packet.NewMessageElemInt(277), packet.NewMessageElemInt(5), packet.NewMessageElemByte(0), packet.NewMessageElemShort(0), packet.NewMessageElemShort(0)}},
 		{7600, 37011, packet.Message{packet.NewMessageElemInt(869), packet.NewMessageElemInt(2), packet.NewMessageElemFloat(0), packet.NewMessageElemFloat(0), packet.NewMessageElemInt(500), packet.NewMessageElemInt(0)}},
 		{7601, 37011, packet.Message{packet.NewMessageElemInt(871), packet.NewMessageElemInt(2)}},
+		{7600, 28002, packet.Message{packet.NewMessageElemInt(119), packet.NewMessageElemInt(13), packet.NewMessageElemByte(1), packet.NewMessageElemShort(0), packet.NewMessageElemShort(0)}},
 		{7602, 37011, packet.Message{packet.NewMessageElemInt(874), packet.NewMessageElemShort(52358), packet.NewMessageElemByte(2), packet.NewMessageElemByte(0), packet.NewMessageElemFloat(0), packet.NewMessageElemFloat(1)}},
 		{7602, 28002, packet.Message{packet.NewMessageElemInt(279), packet.NewMessageElemInt(13), packet.NewMessageElemByte(0), packet.NewMessageElemShort(0), packet.NewMessageElemShort(0)}},
 		{193810, 37011, packet.Message{packet.NewMessageElemInt(966), packet.NewMessageElemInt(3), packet.NewMessageElemLong(1), packet.NewMessageElemFloat(0), packet.NewMessageElemFloat(1)}},
@@ -62,6 +63,36 @@ func TestBossStartupCompletionPhasesDoNotRestart(t *testing.T) {
 		p.publishBossSkillPacket(&packet.GamePacket{Id: 900, Op: tc.op, At: time.UnixMilli(100000), Msg: tc.msg})
 		if len(p.pendingEvents) != 0 {
 			t.Fatalf("completion or ambiguous phase fired: race %d", tc.race)
+		}
+	}
+}
+
+func TestVertragChargeUsesFirstStartup(t *testing.T) {
+	p := newSkillTestPublisher()
+	p.lastSentEventAt = time.Now()
+	p.entityCache[900] = &entityInfoExtend{EntityInfo: &packet.EntityInfo{Id: 900, RaceId: 7601}}
+	early := &packet.GamePacket{Id: 900, Op: 37011, At: time.UnixMilli(100000), Msg: packet.Message{
+		packet.NewMessageElemInt(871), packet.NewMessageElemInt(1),
+	}}
+	pose := &packet.GamePacket{Id: 900, Op: 28002, At: time.UnixMilli(101000), Msg: packet.Message{
+		packet.NewMessageElemInt(119), packet.NewMessageElemInt(0), packet.NewMessageElemByte(0),
+		packet.NewMessageElemShort(0), packet.NewMessageElemShort(0),
+	}}
+	p.publishBossSkillPacket(early)
+	p.publishBossSkillPacket(pose)
+	pose.At = time.UnixMilli(101900)
+	p.publishBossSkillCast(pose, 900, 52306, 1, false)
+	pose.At = time.UnixMilli(104500)
+	p.publishBossSkillPacket(pose)
+	pose.At = time.UnixMilli(105350)
+	p.publishBossSkillCast(pose, 900, 52306, 2, false)
+	if len(p.pendingEvents) != 2 {
+		t.Fatalf("want one warning per charge, got %d", len(p.pendingEvents))
+	}
+	for i, at := range []int64{100000, 104500} {
+		cast := p.pendingEvents[i].(*event.EventBossSkillCast)
+		if cast.SkillId != 52306 || cast.AtMs != at {
+			t.Fatalf("charge missed its earliest signal: %+v", cast)
 		}
 	}
 }
@@ -90,6 +121,8 @@ func TestAdditionalBossSkillStartupLayouts(t *testing.T) {
 		{7601, 52305, 28002, packet.Message{packet.NewMessageElemInt(277), packet.NewMessageElemInt(11), packet.NewMessageElemByte(1), packet.NewMessageElemShort(0), packet.NewMessageElemShort(0)}},
 		{7601, 52305, 28002, packet.Message{packet.NewMessageElemInt(277), packet.NewMessageElemInt(12), packet.NewMessageElemByte(1), packet.NewMessageElemShort(0), packet.NewMessageElemShort(0)}},
 		{7601, 52306, 37011, packet.Message{packet.NewMessageElemInt(871), packet.NewMessageElemInt(1)}},
+		{7600, 52306, 28002, packet.Message{packet.NewMessageElemInt(119), packet.NewMessageElemInt(0), packet.NewMessageElemByte(0), packet.NewMessageElemShort(0), packet.NewMessageElemShort(0)}},
+		{7601, 52306, 28002, packet.Message{packet.NewMessageElemInt(119), packet.NewMessageElemInt(0), packet.NewMessageElemByte(0), packet.NewMessageElemShort(0), packet.NewMessageElemShort(0)}},
 		{7602, 52351, 28002, packet.Message{packet.NewMessageElemInt(279), packet.NewMessageElemInt(4), packet.NewMessageElemByte(0), packet.NewMessageElemShort(0), packet.NewMessageElemShort(0)}},
 		{7602, 52352, 28002, packet.Message{packet.NewMessageElemInt(279), packet.NewMessageElemInt(5), packet.NewMessageElemByte(0), packet.NewMessageElemShort(0), packet.NewMessageElemShort(0)}},
 		{7602, 52353, 28002, packet.Message{packet.NewMessageElemInt(279), packet.NewMessageElemInt(6), packet.NewMessageElemByte(0), packet.NewMessageElemShort(0), packet.NewMessageElemShort(0)}},
@@ -100,12 +133,15 @@ func TestAdditionalBossSkillStartupLayouts(t *testing.T) {
 		{7603, 52403, 37011, packet.Message{packet.NewMessageElemInt(895), packet.NewMessageElemInt(0), packet.NewMessageElemInt(1000), packet.NewMessageElemFloat(123.5), packet.NewMessageElemShort(6), packet.NewMessageElemFloat(123.5)}},
 		{7603, 52406, 37011, packet.Message{packet.NewMessageElemInt(897), packet.NewMessageElemInt(0), packet.NewMessageElemByte(1), packet.NewMessageElemByte(1), packet.NewMessageElemByte(0), packet.NewMessageElemFloat(123.5), packet.NewMessageElemFloat(123.5), packet.NewMessageElemFloat(123.5), packet.NewMessageElemFloat(123.5), packet.NewMessageElemFloat(123.5), packet.NewMessageElemInt(500)}},
 		{7615, 52403, 37011, packet.Message{packet.NewMessageElemInt(895), packet.NewMessageElemInt(0), packet.NewMessageElemInt(1000), packet.NewMessageElemFloat(123.5), packet.NewMessageElemShort(8), packet.NewMessageElemFloat(123.5)}},
+		{7615, 52403, 37011, packet.Message{packet.NewMessageElemInt(896), packet.NewMessageElemInt(0), packet.NewMessageElemInt(1000), packet.NewMessageElemFloat(123.5), packet.NewMessageElemShort(8), packet.NewMessageElemFloat(123.5)}},
 		{7615, 52406, 37011, packet.Message{packet.NewMessageElemInt(897), packet.NewMessageElemInt(0), packet.NewMessageElemByte(1), packet.NewMessageElemByte(1), packet.NewMessageElemByte(0), packet.NewMessageElemFloat(123.5), packet.NewMessageElemFloat(123.5), packet.NewMessageElemFloat(123.5), packet.NewMessageElemFloat(123.5), packet.NewMessageElemFloat(123.5), packet.NewMessageElemInt(500)}},
+		{7615, 52406, 37011, packet.Message{packet.NewMessageElemInt(898), packet.NewMessageElemInt(0), packet.NewMessageElemByte(1), packet.NewMessageElemByte(1), packet.NewMessageElemByte(0), packet.NewMessageElemFloat(123.5), packet.NewMessageElemFloat(123.5), packet.NewMessageElemFloat(123.5), packet.NewMessageElemFloat(123.5), packet.NewMessageElemFloat(123.5), packet.NewMessageElemInt(500)}},
 		{193809, 52153, 28002, packet.Message{packet.NewMessageElemInt(240), packet.NewMessageElemInt(2), packet.NewMessageElemByte(0), packet.NewMessageElemShort(0), packet.NewMessageElemShort(0)}},
 		{193809, 52154, 28002, packet.Message{packet.NewMessageElemInt(240), packet.NewMessageElemInt(5), packet.NewMessageElemByte(1), packet.NewMessageElemShort(0), packet.NewMessageElemShort(0)}},
 		{193809, 52155, 28002, packet.Message{packet.NewMessageElemInt(240), packet.NewMessageElemInt(7), packet.NewMessageElemByte(1), packet.NewMessageElemShort(0), packet.NewMessageElemShort(0)}},
 		{193809, 52156, 28002, packet.Message{packet.NewMessageElemInt(240), packet.NewMessageElemInt(10), packet.NewMessageElemByte(1), packet.NewMessageElemShort(0), packet.NewMessageElemShort(0)}},
 		{193810, 52418, 37011, packet.Message{packet.NewMessageElemInt(966), packet.NewMessageElemInt(2), packet.NewMessageElemLong(12345), packet.NewMessageElemInt(1000), packet.NewMessageElemFloat(123.5), packet.NewMessageElemFloat(123.5), packet.NewMessageElemFloat(123.5), packet.NewMessageElemFloat(123.5), packet.NewMessageElemLong(12345), packet.NewMessageElemInt(700)}},
+		{193810, 52418, 37011, packet.Message{packet.NewMessageElemInt(967), packet.NewMessageElemInt(2), packet.NewMessageElemLong(12345), packet.NewMessageElemInt(1000), packet.NewMessageElemFloat(123.5), packet.NewMessageElemFloat(123.5), packet.NewMessageElemFloat(123.5), packet.NewMessageElemFloat(123.5), packet.NewMessageElemLong(12345), packet.NewMessageElemInt(700)}},
 	}
 	for _, tc := range cases {
 		p := &eventPublisher{ctx: context.Background(), entityCache: entityCache{900: {EntityInfo: &packet.EntityInfo{Id: 900, RaceId: tc.race}}}, lastSentEventAt: time.Now()}

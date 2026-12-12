@@ -60,7 +60,7 @@ type eventPublisher struct {
 	fighterCombo           *fighterComboCast
 	fighterSpend           *fighterSpendCast
 	hydroPierce            *hydroPierceCast
-	partyHydroPierce       map[uint64]int64
+	partyHydroPierce       map[uint64]*hydroPierceCast
 	partyArcana            map[uint64]*partyArcanaState
 	statCache              map[uint64]map[uint32]float64
 	pendingHealthHits      map[uint64]pendingHealthHit
@@ -1457,6 +1457,14 @@ func (t *eventPublisher) publishBossLaserPacket(p *packet.GamePacket) bool {
 	case packet.OpCode(37011):
 		t.publishBossLaserDeployment(p)
 		return false // Other effect consumers still receive this opcode.
+	case packet.OpCode(45042):
+		// The December 11 generic cast follows the colored deployment and shares its deduplication window.
+		if bossSkillMessageTypes(p.Msg, packet.MessageElemTypeShort, packet.MessageElemTypeByte,
+			packet.MessageElemTypeFloat, packet.MessageElemTypeFloat, packet.MessageElemTypeFloat, packet.MessageElemTypeFloat,
+		) {
+			t.publishBossLaserSignal(p)
+		}
+		return false
 	case packet.OpCode(0xafe7), packet.OpCode(0xafe8), packet.OpCode(0xafef), packet.OpCode(0xaff0), packet.OpCode(0xaffa):
 		t.publishBossLaserSignal(p)
 		return true

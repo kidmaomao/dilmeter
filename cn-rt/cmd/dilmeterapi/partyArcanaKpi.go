@@ -243,6 +243,10 @@ func (t *eventPublisher) observePartyArcanaCombat(p *packet.GamePacket, pack *pa
 	if attacker == nil {
 		return
 	}
+	if attacker.SkillId == hydroPierceSkillID {
+		t.confirmUncachedHydro(p.At.UnixMilli(), attacker, pack)
+		return
+	}
 	s := t.partyArcanaActor(attacker.EntityId)
 	if s == nil {
 		return

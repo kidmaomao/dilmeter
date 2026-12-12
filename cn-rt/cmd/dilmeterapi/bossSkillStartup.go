@@ -2,8 +2,8 @@ package main
 
 import "gitlab.com/prilus/mabidilmeter/lib/packet"
 
-// Audited against Dec 3 (Vertrag, Abyss Glas, Perlon), Oct 20 (all Bri
-// bosses) and Dec 2 (Miel Remorse) captures. See docs/boss-skill-timing-20261204.md.
+// Verified against Oct 20 and December captures. The Dec 11 CN capture
+// changes several Miel and Perlon effect IDs without changing their layouts.
 // Only complete, typed startup layouts are accepted; completion phases and
 // generic motion/effect IDs are not evidence of a new cast.
 // Wire types below are Byte=1, Short=2, Int=3, Long=4, Float=5.
@@ -17,6 +17,9 @@ func (publisher *eventPublisher) additionalBossSkillStartup(p *packet.GamePacket
 		marker, step, flag := m[0].Data().(uint32), m[1].Data().(uint32), m[2].Data().(uint8)
 		switch entity.RaceId {
 		case 7600, 7601:
+			if marker == 119 && step == 0 && flag == 0 {
+				return 52306, true
+			}
 			if marker == 277 && flag == 1 {
 				switch step {
 				case 4:
@@ -74,15 +77,15 @@ func (publisher *eventPublisher) additionalBossSkillStartup(p *packet.GamePacket
 			}
 		}
 	case 7603, 7615:
-		if marker == 895 && bossSkillMessageTypes(m, 3, 3, 3, 5, 2, 5) && m[1].Data().(uint32) == 0 {
+		if (marker == 895 || marker == 896) && bossSkillMessageTypes(m, 3, 3, 3, 5, 2, 5) && m[1].Data().(uint32) == 0 {
 			return 52403, true
 		}
-		if marker == 897 && bossSkillMessageTypes(m, 3, 3, 1, 1, 1, 5, 5, 5, 5, 5, 3) &&
+		if (marker == 897 || marker == 898) && bossSkillMessageTypes(m, 3, 3, 1, 1, 1, 5, 5, 5, 5, 5, 3) &&
 			m[1].Data().(uint32) == 0 && m[2].Data().(uint8) == 1 && m[3].Data().(uint8) == 1 && m[4].Data().(uint8) == 0 {
 			return 52406, true
 		}
 	case 193810:
-		if marker == 966 && bossSkillMessageTypes(m, 3, 3, 4, 3, 5, 5, 5, 5, 4, 3) && m[1].Data().(uint32) == 2 && m[2].Data().(uint64) != 0 {
+		if (marker == 966 || marker == 967) && bossSkillMessageTypes(m, 3, 3, 4, 3, 5, 5, 5, 5, 4, 3) && m[1].Data().(uint32) == 2 && m[2].Data().(uint64) != 0 {
 			return 52418, true
 		}
 	}
@@ -116,7 +119,7 @@ func bossSkillConfirmationWindow(race uint32, skill uint16) int64 {
 		}
 	case 7603, 7615:
 		switch skill {
-		case 52402, 52403, 52404:
+		case 52402, 52403, 52404, 52414:
 			return 6000
 		case 52406:
 			return 12000

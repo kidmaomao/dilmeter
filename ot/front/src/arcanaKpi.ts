@@ -439,33 +439,54 @@ export function buildArcanaKpi(input: ArcanaKpiInput): ArcanaKpiReport {
                 teammate ? "队友的瞄准起点、射程及个人修正参数无法完整获取，无法可靠计算本项；不会使用本人的瞄准参数代算队友。"
                     : "请先在「提醒设置 → 瞄准提醒」填写并保存射程、装备及修正参数；无需勾选「启用瞄准提醒」，也会统计后续战斗。此项为本人的估算瞄准率，并非服务器直接提供的真实值，已排除无敌期间。", samples.length ? "measured" : "missing-data", samples.length),
                 rotation];
-            const hydroCasts = new Map<number, boolean | null>();
+            // One result per cast. Conflicting feedback must not contribute
+            // to either denominator, even across the two modes.
+            type HydroResult = "full" | "partial" | "unknown" | 1 | 3 | 5 | 7;
+            const hydroCasts = new Map<number, HydroResult>();
             let observedHydro = false;
             for (const signal of input.arcanaSignals ?? []) {
-                if (signal.Signal !== "hydro-charge-sample" || signal.SkillId !== 59061 || signal.Kind !== 825
+                if ((signal.Signal !== "hydro-charge-sample" && signal.Signal !== "hydro-torrent-sample")
+                    || signal.SkillId !== 59061 || signal.Kind !== 825
                     || signal.Id !== player.id || signal.TargetId !== boss.id || !signal.Complete
                     || !Number.isFinite(signal.CastAtMs) || signal.CastAtMs! <= 0
                     || !Number.isFinite(signal.AtMs) || signal.AtMs < signal.CastAtMs!
                     || signal.At !== Math.floor(signal.AtMs / 1000)
                     || !Number.isFinite(signal.Value) || signal.Value! <= 0 || signal.Value! > 180) continue;
+                let result: HydroResult;
+                if (signal.Signal === "hydro-torrent-sample") {
+                    const count = signal.Count;
+                    if (count !== 1 && count !== 3 && count !== 5 && count !== 7) continue;
+                    result = count;
+                } else {
+                    const full = hydroChargeIsFull(signal.Value);
+                    result = full === null ? "unknown" : full ? "full" : "partial";
+                }
                 observedHydro = true;
                 const start = Math.floor(signal.CastAtMs! / 1000), end = signal.At;
                 if (!valid(start) || !valid(end) || overlap({ start, end }, windows) < end - start - 0.001) continue;
-                const full = hydroChargeIsFull(signal.Value);
-                // Conflicting feedback for the same release is unknown, not a
-                // second shot or a reason to pick the more favourable result.
-                hydroCasts.set(signal.CastAtMs!, hydroCasts.has(signal.CastAtMs!) && hydroCasts.get(signal.CastAtMs!) !== full ? null : full);
+                const previous = hydroCasts.get(signal.CastAtMs!);
+                hydroCasts.set(signal.CastAtMs!, previous !== undefined && previous !== result ? "unknown" : result);
             }
-            const fullHydro = [...hydroCasts.values()].filter((full) => full === true).length;
-            const partialHydro = [...hydroCasts.values()].filter((full) => full === false).length;
-            const unknownHydro = hydroCasts.size - fullHydro - partialHydro;
+            const results = [...hydroCasts.values()];
+            const count = (kind: HydroResult) => results.filter((value) => value === kind).length;
+            const fullHydro = count("full"), partialHydro = count("partial"), unknownHydro = count("unknown");
             const hydroSamples = fullHydro + partialHydro;
-            rows.push(row("hydro-full", "水流箭蓄满率（单体强化）", hydroSamples ? fullHydro / hydroSamples * 100 : null, "%",
-                `释放范围收窄至已确认的最小范围、进入单体强化时记为蓄满；蓄满 ${fullHydro} 次，未蓄满 ${partialHydro} 次。`
-                    + (unknownHydro ? `另有 ${unknownHydro} 次反馈无法判定，不计入分母。` : "")
-                    + "仅计当前首领可输出期间的完整释放，取消、截断及跨无敌过程不计；缺少反馈不当作未蓄满。"
-                    + (teammate ? "队友使用公开的蓄力起点和实际释放范围判定。" : ""),
-                hydroSamples ? "measured" : hydroCasts.size || !observedHydro ? "missing-data" : "no-samples", hydroSamples));
+            const flow = count(1), one = count(3), two = count(5), three = count(7);
+            const spent = one + two + three;
+            if (hydroSamples || !(flow + spent)) {
+                rows.push(row("hydro-full", "水流箭蓄满率（单体强化）", hydroSamples ? fullHydro / hydroSamples * 100 : null, "%",
+                    `释放范围收窄至已确认的最小范围、进入单体强化时记为蓄满，蓄满 ${fullHydro} 次，未蓄满 ${partialHydro} 次。`
+                        + (unknownHydro ? `另有 ${unknownHydro} 次反馈无法判定，不计入分母。` : "")
+                        + "仅计当前首领可输出期间的完整蓄力释放，激流、取消、截断及跨无敌过程不计。缺少反馈不当作未蓄满。"
+                        + (teammate ? "队友使用公开的蓄力起点和实际释放范围判定。" : ""),
+                    hydroSamples ? "measured" : hydroCasts.size || !observedHydro ? "missing-data" : "no-samples", hydroSamples));
+            }
+            if (flow + spent) {
+                rows.push(row("hydro-torrent-full", "水流箭·激流满层释放率", spent ? three / spent * 100 : null, "%",
+                    `获得流动 ${flow} 次。消耗激流 ${spent} 次，其中一层 ${one} 次、二层 ${two} 次、三层 ${three} 次。`
+                        + "仅统计当前首领可输出期间的完整释放。七段计为满层，获得流动的起始箭不计入分母。",
+                    spent ? "measured" : "no-samples", spent));
+            }
             break;
         }
         case "圣盾骑士": {

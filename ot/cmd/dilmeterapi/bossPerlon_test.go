@@ -35,19 +35,24 @@ func TestPerlonTornadoPacketIdentityAndDedup(t *testing.T) {
 	p.publishPerlonPacket(wire)
 	p.publishPerlonPacket(wire)
 	wire.At = time.UnixMilli(120000)
+	wire.Msg[0] = packet.NewMessageElemInt(968)
 	wire.Msg[2] = packet.NewMessageElemLong(901)
 	p.publishPerlonPacket(wire)
+	p.publishPerlonPacket(wire)
+	wire.Msg[2] = packet.NewMessageElemLong(902)
 	wire.Id = 101
 	p.publishPerlonPacket(wire)
 	wire.Id = 100
-	wire.Msg[1] = packet.NewMessageElemInt(4)
-	p.publishPerlonPacket(wire)
+	for _, phase := range []uint32{4, 5, 6} {
+		wire.Msg[1] = packet.NewMessageElemInt(phase)
+		p.publishPerlonPacket(wire)
+	}
 	if len(p.pendingEvents) != 0 || len(batches) != 2 {
 		t.Fatalf("queued=%d batches=%d, want two immediate casts only", len(p.pendingEvents), len(batches))
 	}
-	for len(batches) > 0 {
+	for _, wantAt := range []int64{100000, 120000} {
 		v := (<-batches)[0].(*event.EventSkillAction)
-		if v.SkillId != 0 || v.MechanicSignal != perlonTornadoKey || v.MechanicDurationMs != 1000 {
+		if v.SkillId != 0 || v.MechanicSignal != perlonTornadoKey || v.MechanicDurationMs != 1000 || v.AtMs != wantAt {
 			t.Fatalf("bad signal %+v", v)
 		}
 	}
