@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -33,7 +35,13 @@ func SaveConfig(dir string, config *Config) error {
 	return writeProtectedFile(filepath.Join(dir, configFile), config[:], true)
 }
 
+// Serialize the first read/create within this process. Separate processes
+// still compete using the existing atomic, non-replacing MoveFileEx.
+var deviceCodeMu sync.Mutex
+
 func LocalDeviceCode() (string, error) {
+	deviceCodeMu.Lock()
+	defer deviceCodeMu.Unlock()
 	dir, err := PrivateDir()
 	if err != nil {
 		return "", err
@@ -63,6 +71,12 @@ func OpenLocalActivation(activation string) (Config, error) {
 
 func readDeviceKey(path string) (*ecdh.PrivateKey, error) {
 	data, err := readProtectedFile(path)
+	// Windows can expose the final name before a concurrent rename releases
+	// its handle. Retry only this transient error, never replace the key.
+	for delay := 5 * time.Millisecond; errors.Is(err, windows.ERROR_SHARING_VIOLATION) && delay <= 80*time.Millisecond; delay *= 2 {
+		time.Sleep(delay)
+		data, err = readProtectedFile(path)
+	}
 	if err != nil {
 		return nil, err
 	}
