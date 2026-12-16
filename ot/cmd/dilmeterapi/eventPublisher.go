@@ -1457,8 +1457,10 @@ func (t *eventPublisher) publishBossLaserPacket(p *packet.GamePacket) bool {
 	case packet.OpCode(37011):
 		t.publishBossLaserDeployment(p)
 		return false // Other effect consumers still receive this opcode.
-	case packet.OpCode(45042):
-		// The December 11 generic cast follows the colored deployment and shares its deduplication window.
+	case packet.OpCode(45042), packet.OpCode(45056):
+		// TW (Dec 15, 0xb000) uses the same six-field cast as CN (Dec 11).
+		// Normal Miel relies on this signal. Remorse shares its deduplication
+		// window with the earlier colored deployment.
 		if bossSkillMessageTypes(p.Msg, packet.MessageElemTypeShort, packet.MessageElemTypeByte,
 			packet.MessageElemTypeFloat, packet.MessageElemTypeFloat, packet.MessageElemTypeFloat, packet.MessageElemTypeFloat,
 		) {

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Existing GitHub release version without v (no rebuild)
+        description: Existing version without v or full ot-vX.Y.Zfix tag (no rebuild)
         required: true
         type: string
 
@@ -23,10 +23,16 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
           $version = $env:RELEASE_VERSION.Trim()
-          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid stable version' }
-          gh release download "v$version" --dir artifacts/gitee-retry --pattern 'Dilmeter*.zip' --pattern 'Dilmeter*.json'
+          if ($version -cmatch '^ot-v\d+\.\d+\.\d+fix$') {
+            $tag = $version
+            $app = 'DilmeterOT'
+          } elseif ($version -match '^\d+\.\d+\.\d+$') {
+            $tag = "v$version"
+            $app = 'DilmeterCN'
+          } else { throw 'Invalid release version' }
+          gh release download $tag --dir artifacts/gitee-retry --pattern 'Dilmeter*.zip' --pattern 'Dilmeter*.json'
           if ($LASTEXITCODE -ne 0) { throw 'Cannot download existing release' }
-          $manifest = Get-Content artifacts/gitee-retry/DilmeterCN.json -Raw | ConvertFrom-Json
+          $manifest = Get-Content "artifacts/gitee-retry/$app.json" -Raw | ConvertFrom-Json
           $manifest.notes | Set-Content artifacts/gitee-retry/release-notes.txt -Encoding utf8
       - name: Resume verified Gitee publication
         shell: pwsh

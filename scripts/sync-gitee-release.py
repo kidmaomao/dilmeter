@@ -36,13 +36,34 @@ def public_download(url):
 
 
 def validate_artifacts(directory, version, notes):
+    hotfix = re.fullmatch(r"ot-v(\d+)\.(\d+)\.(\d+)fix", version)
+    if hotfix:
+        major, minor, patch = hotfix.groups()
+        base = f"{major}.{minor}.{patch}"
+        updater = f"{major}.{minor}.{int(patch)+1}-otfix.1"
+    elif not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise RuntimeError("Expected a stable version or OT fix tag")
     result = {}
     for app in ("DilmeterCN", "DilmeterRT", "DilmeterOT"):
         manifest = json.loads((directory / f"{app}.json").read_text(encoding="utf-8-sig"))
         data = (directory / f"{app}.zip").read_bytes()
-        if (manifest["version"] != version or manifest["size"] != len(data)
+        expected_version, expected_notes = version, notes
+        if hotfix:
+            if app == "DilmeterOT":
+                expected_version = updater
+                if manifest.get("displayVersion") != base + "fix":
+                    raise RuntimeError("Incorrect OT fix display version")
+            else:
+                expected_version = base
+                # An OT-only release must preserve both other manifests and ZIPs.
+                original = json.loads(public_download(
+                    f"https://github.com/kidmaomao/dilmeter/releases/download/v{base}/{app}.json"))
+                if manifest != original:
+                    raise RuntimeError(f"Modified base manifest: {app}")
+                expected_notes = original["notes"].replace("\r\n", "\n")
+        if (manifest["version"] != expected_version or manifest["size"] != len(data)
                 or manifest["sha256"].lower() != hashlib.sha256(data).hexdigest()
-                or manifest["notes"].replace("\r\n", "\n").strip() != notes.strip()):
+                or manifest["notes"].replace("\r\n", "\n").strip() != expected_notes.strip()):
             raise RuntimeError(f"Release validation failed: {app}")
         result[app] = manifest
     return result
@@ -55,8 +76,6 @@ def main():
     parser.add_argument("--notes-file", type=Path, required=True)
     parser.add_argument("--token-file", type=Path)
     args = parser.parse_args()
-    if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
-        raise RuntimeError("Expected a stable release version")
     notes = args.notes_file.read_text(encoding="utf-8-sig").replace("\r\n", "\n").strip()
     manifests = validate_artifacts(args.release_dir, args.version, notes)
     token = (args.token_file.read_text(encoding="utf-8-sig") if args.token_file
@@ -85,11 +104,13 @@ def main():
             # Do not log request headers, credentials, or server response bodies.
             raise RuntimeError(f"Gitee API {method} {path}: HTTP {error.code}") from None
 
-    tag = "v" + args.version
+    hotfix = args.version.startswith("ot-v")
+    tag = args.version if hotfix else "v" + args.version
+    title = "DilmeterOT " + tag[3:] if hotfix else "Dilmeter " + tag
     release = request("/releases/tags/" + tag, allow_missing=True)
     if release is None:
         release = request("/releases", "POST", {
-            "tag_name": tag, "name": "Dilmeter " + tag, "body": notes,
+            "tag_name": tag, "name": title, "body": notes,
             "target_commitish": "master", "prerelease": "true",
         })
     release_path = f'/releases/{release["id"]}'
@@ -112,8 +133,14 @@ def main():
         print(f"Verified public attachment: {name}", flush=True)
 
     # Publish only after every ZIP is anonymously downloadable and byte-identical.
-    request(release_path, "PATCH", {"tag_name": tag, "name": "Dilmeter " + tag, "body": notes, "prerelease": "false"})
+    request(release_path, "PATCH", {"tag_name": tag, "name": title, "body": notes, "prerelease": "false"})
     for app, original in manifests.items():
+        if hotfix and app != "DilmeterOT":
+            # Leave existing CN/RT download URLs and update records untouched.
+            current = json.loads(public_download(f"https://gitee.com/{REPO}/raw/master/latest/{app}.json?version={tag}"))
+            if current != dict(original, url=current["url"]):
+                raise RuntimeError(f"Unexpected change to preserved Gitee manifest: {app}")
+            continue
         manifest = dict(original, url=urls[app])
         payload = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode()
         path = f"/contents/latest/{app}.json"

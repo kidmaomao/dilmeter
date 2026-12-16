@@ -38,8 +38,8 @@ var packetLogFilename = ""
 var BuildVariant = "release"
 var AppName = "DilmeterOT"
 
-var AppVersion = "1.6.11"
-var AppDisplayVersion = "1.6.11"
+var AppVersion = "1.6.12-otfix.1"
+var AppDisplayVersion = "1.6.11fix"
 var resourcePackSessionVersion = time.Now().Unix()
 
 func main() {

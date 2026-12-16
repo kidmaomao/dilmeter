@@ -2,6 +2,30 @@ package main
 
 import "testing"
 
+func TestOTMielHotfixUpdatePath(t *testing.T) {
+	oldVersion, oldDisplay := AppVersion, AppDisplayVersion
+	t.Cleanup(func() { AppVersion, AppDisplayVersion = oldVersion, oldDisplay })
+	fix := updateManifest{
+		Version: "1.6.12-otfix.1", DisplayVersion: "1.6.11fix",
+		URL:    officialUpdateBaseURL + "/DilmeterOT.zip",
+		SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	}
+	if err := validateUpdateManifest(fix); err != nil {
+		t.Fatal(err)
+	}
+	AppVersion, AppDisplayVersion = "1.6.11", "1.6.11"
+	if offer := toUpdateStatus(fix); !offer.Available || offer.LatestVersion != fix.DisplayVersion {
+		t.Fatalf("OT 1.6.11 missed the fix: %+v", offer)
+	}
+	AppVersion, AppDisplayVersion = fix.Version, fix.DisplayVersion
+	if toUpdateStatus(fix).Available || toUpdateStatus(updateManifest{Version: "1.6.11"}).Available {
+		t.Fatal("installed hotfix offered itself or an older release")
+	}
+	if !toUpdateStatus(updateManifest{Version: "1.6.12"}).Available || compareVersions(fix.Version, "1.6.12") >= 0 {
+		t.Fatal("1.6.12 must supersede the OT fix")
+	}
+}
+
 func TestOTHotfixUpdateCompatibility(t *testing.T) {
 	oldVersion, oldDisplay := AppVersion, AppDisplayVersion
 	t.Cleanup(func() { AppVersion, AppDisplayVersion = oldVersion, oldDisplay })
