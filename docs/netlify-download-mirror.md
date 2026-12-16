@@ -5,7 +5,7 @@
 - 独立项目：`noginogi-downloads`，团队 `kidmaomao`。
 - Site ID：`417f8316-8d53-48cf-bd10-664f86b9bbd2`。
 - 首次生产部署：`6ad3987db77bb46491b15d30`（2026-10-17）。
-- 当前生产部署为 `6b1d5b5b20189c668d9632e0`（2026-12-12，同步 1.6.11 公告、三个 Gitee 下载入口及蓝奏云文件和版本目录入口）。
+- 当前生产部署为 [`6b228608d7a5eaf8c77d28df`](https://app.netlify.com/projects/noginogi-downloads/deploys/6b228608d7a5eaf8c77d28df)（2026-12-16，OT 1.6.11fix，CN 和 RT 1.6.11）。
 - 本地发布目录：`artifacts/netlify-download-mirror`；严格限定 9 个页面、样式、脚本、图标和路由文件。没有 ZIP、代理函数或私有日志。
 
 ## 更新
@@ -26,7 +26,7 @@ npx --yes netlify-cli deploy --prod --dir . --site 417f8316-8d53-48cf-bd10-664f8
 
 构建脚本从已发布的 gear 页面取快照，将 ZIP 地址改成 gear 绝对地址，并保留 GitHub 最新版检查、Gitee 及蓝奏云备用入口。非下载页导航指向 gear；遗留 ZIP 路径仅以 302 跳转 gear，不代理流量。主站尚未发布新版本时，镜像保持已核实的当前版本，不能预先添加不存在的地址。
 
-部署后从未登录窗口打开 `/downloads/`，确认状态 200、三个版本一致、gear/GitHub/Gitee/蓝奏云均指向公开链接，Netlify 上无二进制文件。首次上线已完成页面和链接检查；未以大陆三网测速替代普通可访问性检查。
+部署后从未登录窗口打开 `/downloads/`，确认状态 200、各版本与主站对应清单一致、gear/GitHub/Gitee/蓝奏云均指向公开链接，Netlify 上无二进制文件。首次上线已完成页面和链接检查；未以大陆三网测速替代普通可访问性检查。
 
 ## Cloudflare 更新包方案（已搁置）
 

@@ -25,6 +25,14 @@
 - 客户端提供自动、GitHub 优先、Gitee 优先。自动模式依次尝试 GitHub、Gitee、下载站；检查清单超时、下载失败或持续过慢会换源。备用源的版本、大小、SHA-256 必须与已选更新一致，避免下载尚未同步的旧包。
 - 发布记录包含 Gitee 版本页、免登录下载验证结果及三个公开更新清单。首次升级到 1.6.4 后才启用新的来源选择和自动换源逻辑。
 
+## 仅发布 OT 修复版
+
+仅更新 OT 时，保留 CN、RT 的原公告、程序和清单。以下步骤以 [1.6.11fix](release-ot-1.6.11fix.md) 为例。
+
+1. 更新 OT 公告和版本信息，在 main 上运行 `Release OT Hotfix`。基准版为 `v1.6.11`，显示版本为 `1.6.11fix`，标签为 `ot-v1.6.11fix`。清单比较版本为 `1.6.12-otfix.1`，使旧版能发现更新，修复版也能升级到后续的 1.6.12 正式版。
+2. 工作流只构建 OT，从基准版复制 CN、RT 和语音附加包及各自清单，并逐个核验。GitHub 发布后运行 `Sync existing release to Gitee`，版本参数填写完整标签 `ot-v1.6.11fix`。核验三个公开 ZIP，仅更新 OT 清单。
+3. 蓝奏云、主站和镜像仍按上述流程同步。下载页逐项显示版本及对应公告，确认 CN 和 RT 原有清单保持不变。
+
 ## Netlify 下载页镜像
 
 镜像地址为 https://noginogi-downloads.netlify.app/downloads/ ，只展示页面与 gear / GitHub / 蓝奏云链接，不托管或代理安装包。每次正式版的主站下载页部署并核实后，执行 `scripts/build-download-mirror.py`，再按 [镜像维护记录](netlify-download-mirror.md) 上传页面并检查版本、链接和公开访问。不得将整个 artifacts、仓库、安装包、抓包或登录信息作为发布目录。
