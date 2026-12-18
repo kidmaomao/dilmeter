@@ -37,7 +37,7 @@ var logger = util.NewLogger("dilmeterapi")
 var packetLogFilename = ""
 var BuildVariant = "release"
 var AppName = "DilmeterCN"
-var AppVersion = "1.6.11"
+var AppVersion = "1.6.12"
 var resourcePackSessionVersion = time.Now().Unix()
 
 func main() {
@@ -78,7 +78,7 @@ func run(ctx context.Context, cfg config) (*packet.GameServerPacketReader, *even
 	}
 
 	pub := newEventPublisher(ctx, r)
-	pub.setCN149DamageMode(initialCN149DamageMode(cn149DamageMode(cfg.CN149DamageMode), packet.HasCN149DamageConfig()))
+	pub.setCN149DamageMode(restoreCN149DamageMode(cfg.CN149DamageMode))
 	startNativeReminderRuntime(ctx, pub)
 
 	// packet writer (for debug)

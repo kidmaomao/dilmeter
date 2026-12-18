@@ -31,6 +31,12 @@ func mergeBurstPreviewLocked(message nativeSkillOverlayMessage, nowMs int64) nat
 func setBurstReminderPreview(item nativeBossMechanicOverlayItem, nowMs int64) {
 	item.Key = "burst-preview-" + item.Phase
 	item.StartedAtMs, item.EndsAtMs = nowMs, nowMs+burstPreviewDurationMs
+	if item.SkillID == scorePerformanceSkill && !item.HideCountdown {
+		item.ScoreEstimateMs = nowMs + scoreDurationMs
+		if item.Phase == "cast" {
+			item.ScoreEstimateMs = nowMs + scoreLeadMs
+		}
+	}
 	item.PreviewExpiresAtMs, item.Generation = item.EndsAtMs, uint64(nowMs)
 	for index := range item.EffectActors {
 		item.EffectActors[index].StartedAtMs, item.EffectActors[index].EndsAtMs = item.StartedAtMs, item.EndsAtMs
@@ -53,7 +59,7 @@ func handleBurstReminderPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	var item nativeBossMechanicOverlayItem
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32*1024)).Decode(&item) != nil ||
-		(item.SkillID != 59005 && item.SkillID != 58014) ||
+		(item.SkillID != 59005 && item.SkillID != 58014 && !(item.SkillID == scorePerformanceSkill && (item.Phase == "effect" || item.Phase == "cast"))) ||
 		(item.Phase != "cast" && item.Phase != "effect" && item.Phase != "ready" && item.Phase != "cooldown") {
 		http.Error(w, "invalid burst preview", http.StatusBadRequest)
 		return

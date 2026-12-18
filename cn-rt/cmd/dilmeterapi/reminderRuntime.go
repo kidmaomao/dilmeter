@@ -137,6 +137,7 @@ type nativeSkillCooldownRule struct {
 	OwnerMode                 string  `json:"ownerMode"`
 	SoundMode                 string  `json:"soundMode"`
 	CustomSoundID             string  `json:"customSoundId"`
+	FullEnergyMode            string  `json:"fullEnergyMode,omitempty"`
 	ProgressThresholdPercent  float64 `json:"progressThresholdPercent"`
 	QuantityThreshold         float64 `json:"quantityThreshold"`
 	ScalePercent              int     `json:"scalePercent"`
@@ -320,6 +321,8 @@ type nativeEffectTimerRuntime struct {
 }
 
 type nativeReminderRuntime struct {
+	scoreReminders     map[string]*scoreReminder
+	scoreCues          map[string]*scoreReminder
 	bossSkills         bossSkillRuntime
 	bossSkillPreviewCh chan bossSkillPreviewRequest
 	perlon             nativePerlonRuntime
@@ -370,6 +373,8 @@ type nativeReminderRuntime struct {
 	toahThresholdReached    bool
 	toahFullChargeReached   bool
 	toahGeneration          uint64
+	toahReadyAtMs           int64
+	darkReadyAtMs           int64
 	dorcha                  dorchaQuantityState
 
 	lastBuffStateKey   string
@@ -517,6 +522,13 @@ func (runtime *nativeReminderRuntime) onEvent(current event.IEvent) {
 			runtime.spiritEnergy = nil
 			runtime.energyReady = nil
 			runtime.energyGeneration = nil
+			runtime.toahProgressObserved = false
+			runtime.toahProgress = 0
+			runtime.toahThresholdReached = false
+			runtime.toahFullChargeReached = false
+			runtime.toahGeneration = 0
+			runtime.toahReadyAtMs, runtime.darkReadyAtMs = 0, 0
+			runtime.scoreReminders, runtime.scoreCues = nil, nil
 			delete(runtime.skillCooldowns, darkEnergySkillID)
 		}
 		if value.Reset {
@@ -536,6 +548,8 @@ func (runtime *nativeReminderRuntime) onEvent(current event.IEvent) {
 			runtime.resetSettingsDependentState()
 		}
 		runtime.localID = value.Id
+	case *event.EventMusicPerformance:
+		runtime.observeScoreReminder(value)
 	case *event.EventWorldProp:
 		runtime.observeBrontasProp(value)
 	case *event.EventBrontasRay:
@@ -628,7 +642,7 @@ func (runtime *nativeReminderRuntime) onEvent(current event.IEvent) {
 				entity.MaximumHealth = stat.Value
 			case 198:
 				if value.Id == runtime.localID {
-					runtime.observeToahProgress(stat.Value, nativeEventAtMs(value.At, 0))
+					runtime.observeToahProgress(stat.Value, nativeEventAtMs(value.At, value.AtMs))
 				}
 			case dorchaStatID:
 				if value.Private && value.Id == runtime.localID {
@@ -657,6 +671,9 @@ func (runtime *nativeReminderRuntime) onEvent(current event.IEvent) {
 		}
 		if value.Id == runtime.localID && value.SkillId == darkEnergySkillID {
 			runtime.darkEnergy = *value
+			if !value.Active || value.Percent < 100 {
+				delete(runtime.energyReady, darkEnergySkillID)
+			}
 		}
 	case *event.EventSkillState:
 		runtime.observeSkillState(value)
@@ -973,6 +990,9 @@ func (runtime *nativeReminderRuntime) observeSkillCooldown(skillID uint16, usedA
 	if fallback && observed && previous.ReadyAtMs > usedAtMs {
 		return
 	}
+	if skillID == darkEnergySkillID {
+		delete(runtime.energyReady, darkEnergySkillID)
+	}
 	petSkill := len(petSkills) > 0 && petSkills[0]
 	if nativeCumulativeCooldownSkill(skillID) {
 		if previous.CooldownPhase == "full" && previous.ReadyAtMs > usedAtMs {
@@ -1072,24 +1092,25 @@ func (runtime *nativeReminderRuntime) evaluateSkillCooldowns(now time.Time) {
 }
 
 func (runtime *nativeReminderRuntime) observeToahProgress(progress float64, atMs int64) {
-	progress = math.Min(100, math.Max(0, progress))
-	rule, exists := runtime.settings.SkillCooldowns.Rules[27012]
-	threshold := 95.0
-	if exists {
-		threshold = rule.ProgressThresholdPercent
+	if math.IsNaN(progress) || math.IsInf(progress, 0) || progress < 0 || progress > 100 {
+		return
 	}
+	rule, exists := runtime.settings.SkillCooldowns.Rules[toahSkillID]
+	// Ignore small gauge corrections for the alert, but preserve the
+	// independent cooldown refresh on every new full-charge observation.
 	if runtime.toahProgressObserved && runtime.toahProgress-progress > 5 {
 		runtime.toahThresholdReached = false
 	}
 	if progress < 100 {
 		runtime.toahFullChargeReached = false
 	}
-	crossedThreshold := progress >= threshold && !runtime.toahThresholdReached
+	crossedThreshold := progress >= 100 && !runtime.toahThresholdReached
 	crossedFullCharge := progress >= 100 && !runtime.toahFullChargeReached
 	runtime.toahProgressObserved = true
 	runtime.toahProgress = progress
 	if crossedThreshold {
 		runtime.toahThresholdReached = true
+		runtime.toahReadyAtMs = atMs
 		runtime.toahGeneration++
 		if exists && rule.Enabled && rule.SoundMode != "none" {
 			runtime.playNativeSkillSound(rule)
@@ -1858,7 +1879,7 @@ func (runtime *nativeReminderRuntime) publishNativeSkillState(now time.Time) {
 			limit := rule.CumulativeCooldownSeconds
 			item.CumulativeCooldownSeconds = &limit
 		}
-		if skillID == 27012 {
+		if skillID == toahSkillID {
 			progress := runtime.toahProgress
 			threshold := rule.ProgressThresholdPercent
 			observed := runtime.toahProgressObserved
@@ -1866,6 +1887,8 @@ func (runtime *nativeReminderRuntime) publishNativeSkillState(now time.Time) {
 			item.ProgressThresholdPercent = &threshold
 			item.ProgressObserved = &observed
 			item.Generation = runtime.toahGeneration
+			item.EnergyGate, item.EnergyActive, item.EnergyReady = true, observed, observed && progress >= 100
+			item.EnergyReadyAtMs = runtime.toahReadyAtMs
 		}
 		if isEnergySkill(skillID) {
 			progress, observed, active := runtime.energyState(skillID, now.UnixMilli())
@@ -1874,6 +1897,12 @@ func (runtime *nativeReminderRuntime) publishNativeSkillState(now time.Time) {
 			item.EnergyGate, item.EnergyActive, item.EnergyReady = true, active, runtime.energyReady[skillID]
 			item.CooldownObserved = skillID != darkEnergySkillID || cooldown.UsedAtMs > 0
 			item.Generation = runtime.energyGeneration[skillID]
+			if skillID == darkEnergySkillID {
+				item.EnergyReadyAtMs = runtime.darkReadyAtMs
+			}
+		}
+		if hasFullEnergyMode(skillID) {
+			item.FullEnergyMode = rule.FullEnergyMode
 		}
 		items = append(items, item)
 	}
@@ -1989,15 +2018,7 @@ func (runtime *nativeReminderRuntime) publishNativeSkillState(now time.Time) {
 	visible := targetHealth != nil || aimReminder != nil || len(effectTimers) > 0 || len(mechanics) > 0 || len(stackAlerts) > 0
 	if !visible {
 		for _, item := range items {
-			if item.EnergyGate {
-				visible = item.AlwaysVisible || item.EnergyReady
-			} else if item.ProgressObserved != nil {
-				progress := *item.ProgressPercent
-				threshold := *item.ProgressThresholdPercent
-				visible = item.AlwaysVisible || (*item.ProgressObserved && progress >= threshold && progress < 100)
-			} else {
-				visible = item.AlwaysVisible || (item.ReadyAtMs > 0 && nowMs >= item.ReadyAtMs && nowMs-item.ReadyAtMs < 2600)
-			}
+			visible = nativeSkillReminderItemVisible(item, nowMs)
 			if visible {
 				break
 			}
@@ -2136,6 +2157,8 @@ type nativeSkillOverlayItem struct {
 	ShowEnergyPercent          *bool    `json:"showEnergyPercent,omitempty"`
 	EnergyGate                 bool     `json:"energyGate,omitempty"`
 	EnergyActive               bool     `json:"energyActive,omitempty"`
+	FullEnergyMode             string   `json:"fullEnergyMode,omitempty"`
+	EnergyReadyAtMs            int64    `json:"energyReadyAtMs,omitempty"`
 	EnergyReady                bool     `json:"energyReady,omitempty"`
 	CooldownObserved           bool     `json:"cooldownObserved,omitempty"`
 	ProgressPercent            *float64 `json:"progressPercent,omitempty"`
@@ -2173,6 +2196,7 @@ type nativeBurstEffectActor struct {
 }
 
 type nativeBossMechanicOverlayItem struct {
+	ScoreEstimateMs    int64                     `json:"scoreEstimateMs,omitempty"`
 	LaserHits          uint8                     `json:"laserHits,omitempty"`
 	LaserFirstAtMs     int64                     `json:"laserFirstAtMs,omitempty"`
 	ReminderText       string                    `json:"reminderText,omitempty"`
@@ -2441,8 +2465,13 @@ func normalizeNativeReminderSettings(settings nativeReminderSettings) nativeRemi
 			thresholdDefault = 100
 		}
 		rule.ProgressThresholdPercent = clampNativeReminderFloat(rule.ProgressThresholdPercent, 1, 100, thresholdDefault)
-		if id == darkEnergySkillID || packet.IsSpiritAwakeningSkill(id) {
+		if hasFullEnergyMode(id) || packet.IsSpiritAwakeningSkill(id) {
 			rule.ProgressThresholdPercent = 100
+		}
+		if !hasFullEnergyMode(id) {
+			rule.FullEnergyMode = ""
+		} else if rule.FullEnergyMode != "once" {
+			rule.FullEnergyMode = "hold"
 		}
 		rule.QuantityThreshold = nativeDorchaThreshold(rule.QuantityThreshold)
 		rule.ScalePercent = nativeDorchaScalePercent(rule.ScalePercent)
@@ -2636,11 +2665,6 @@ func (runtime *nativeReminderRuntime) resetSettingsDependentState() {
 	runtime.recentBossMechanicAtMs = make(map[string]int64)
 	runtime.bossMechanics = make(map[string]nativeBossMechanicRuntime)
 	runtime.effectTimers = make(map[string]nativeEffectTimerRuntime)
-	runtime.toahProgressObserved = false
-	runtime.toahProgress = 0
-	runtime.toahThresholdReached = false
-	runtime.toahFullChargeReached = false
-	runtime.toahGeneration = 0
 	runtime.lastBuffStateKey = ""
 	runtime.lastDebuffStateKey = ""
 	runtime.lastSkillStateKey = ""

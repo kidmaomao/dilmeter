@@ -29,10 +29,16 @@ type eventPublisher struct {
 	clientMap   map[uint32]*eventClient
 	entityCache entityCache
 
-	perlonTarget perlonTornadoTarget
-	worldProps   map[uint64]bool
-	healerRegion healerRegionTracker
-	healerParty  healerPartyTracker
+	perlonTarget    perlonTornadoTarget
+	worldProps      map[uint64]bool
+	healerRegion    healerRegionTracker
+	healerParty     healerPartyTracker
+	lastScore       *event.EventMusicPerformance
+	scoreProps      map[uint64]uint64
+	scoreSource     uint64
+	scoreSourceAtMs int64
+	scorePulseAtMs  int64
+	scoreRecipients []string
 	// mutable
 	currentClientId        uint32
 	localEntityId          uint64
@@ -140,6 +146,12 @@ func (t *eventPublisher) loop() {
 				}
 			}
 			t.publishPerlonPacket(p)
+			switch p.Op {
+			case packet.OpcodeNotice:
+				t.publishScoreNotice(p)
+			case 21200, 21201, 37011:
+				t.publishScoreCue(p)
+			}
 			t.publishWorldPropPacket(p)
 			t.publishBrontasRayPacket(p)
 			t.publishHealerRegion(p)
@@ -901,6 +913,10 @@ func (t *eventPublisher) publish(e event.IEvent) {
 	t.Lock()
 	if local, ok := e.(*event.EventLocalEntity); ok && (local.Reset || local.Id != strconv.FormatUint(t.spiritOwner, 10)) {
 		t.spiritOwner, t.spiritWeapons, t.spiritEnergySnapshot = 0, nil, nil
+	}
+	if local, ok := e.(*event.EventLocalEntity); ok && (local.Reset || t.lastScore != nil && local.Id != t.lastScore.Id) {
+		t.lastScore, t.scoreProps, t.scoreRecipients = nil, nil, nil
+		t.scoreSource, t.scoreSourceAtMs, t.scorePulseAtMs = 0, 0, 0
 	}
 	if energy, ok := e.(*event.EventSkillEnergy); ok && packet.IsSpiritAwakeningSkill(energy.SkillId) {
 		if t.spiritEnergySnapshot == nil {

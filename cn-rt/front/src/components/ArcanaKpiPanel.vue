@@ -6,7 +6,7 @@
             <span v-if="sample" class="arcana-kpi-tag">样例数据</span>
             <span class="arcana-kpi-clock">统计 {{ report.activeSeconds.toFixed(2) }} 秒 · 已排除无敌 {{ report.excludedSeconds.toFixed(2) }} 秒</span>
         </header>
-        <p class="arcana-kpi-note">按当前角色的阿尔卡纳职业显示数据。除技能实际持续时长外，仅统计首领可输出期间；普通等待时间保留，未记录的机制无法自动扣除。</p>
+        <p class="arcana-kpi-note">按当前角色的阿尔卡纳职业显示数据。除技能实际持续时长外，仅统计首领可输出期间。普通等待时间保留，未记录的机制无法自动扣除。</p>
         <label v-if="report.jobName === '爆裂骑士枪'" class="lance-heat-setting">
             过热连接奖励
             <select :value="lanceHeatBonus ?? 'unknown'" @change="emit('update:lanceHeatBonus', ($event.target as HTMLSelectElement).value)">
@@ -20,7 +20,8 @@
             <div v-for="item in report.rows" :key="item.id" class="arcana-kpi-row">
                 <dt>{{ item.label }}</dt>
                 <dd>
-                    <strong v-if="item.value !== null">{{ formatValue(item.value) }}<template v-if="item.upperValue !== undefined && formatValue(item.upperValue) !== formatValue(item.value)">～{{ formatValue(item.upperValue) }}</template><small>{{ item.unit }}</small></strong>
+                    <strong v-if="item.value !== null && item.effectSeconds !== undefined">{{ item.value }} 次（{{ item.status === "estimated" ? "约 " : "" }}{{ formatValue(item.effectSeconds) }} 秒）</strong>
+                    <strong v-else-if="item.value !== null">{{ formatValue(item.value) }}<template v-if="item.upperValue !== undefined && formatValue(item.upperValue) !== formatValue(item.value)">～{{ formatValue(item.upperValue) }}</template><small>{{ item.unit }}</small></strong>
                     <span v-else class="arcana-kpi-unavailable">{{ statusText(item.status) }}</span>
                     <span v-if="item.samples !== undefined && item.value !== null" class="arcana-kpi-samples">{{ item.samples }} 个样本</span>
                 </dd>

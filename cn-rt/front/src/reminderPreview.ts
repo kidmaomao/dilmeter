@@ -1,5 +1,5 @@
 import type { SkillCooldownOverlayMessage, SkillCooldownOverlayItem, SkillCooldownRule } from "./skillCooldown";
-import { isCumulativeCooldownSkill, TOAH_SPIRIT_SKILL_ID } from "./skillCooldown";
+import { isCumulativeCooldownSkill, hasFullEnergyMode, FULL_ENERGY_FLASH_MS } from "./skillCooldown";
 import { isEnergySkill } from "./skillEnergy";
 import { DORCHA_MASTERY_SKILL_ID, normalizeDorchaThreshold, dorchaQuantityOverlayItem } from "./dorcha";
 
@@ -22,6 +22,10 @@ export function requestReminderPreview(content: ReminderPreview, durationMs: num
     return request;
 }
 
+export function skillPreviewDuration(rule: SkillCooldownRule) {
+    return hasFullEnergyMode(rule.skillId) && rule.fullEnergyMode === "once" ? FULL_ENERGY_FLASH_MS : 3600;
+}
+
 export function createSkillReminderPreview(rule: SkillCooldownRule, name: string, iconUrl: string, atMs = Date.now()): ReminderPreview {
     if (rule.skillId === DORCHA_MASTERY_SKILL_ID) {
         const threshold = normalizeDorchaThreshold(rule.quantityThreshold);
@@ -35,14 +39,12 @@ export function createSkillReminderPreview(rule: SkillCooldownRule, name: string
         skillId: rule.skillId, name, iconUrl, x: rule.x, y: rule.y,
         alwaysVisible: rule.alwaysVisible, showEnergyPercent: rule.showEnergyPercent,
         usedAtMs: atMs - 1000, readyAtMs: atMs + 900, generation: atMs,
-        cooldownPhase: "full", previewExpiresAtMs: atMs + 3600,
+        cooldownPhase: "full", previewExpiresAtMs: atMs + skillPreviewDuration(rule),
     };
-    if (isEnergySkill(rule.skillId)) {
+    if (isEnergySkill(rule.skillId) || hasFullEnergyMode(rule.skillId)) {
         Object.assign(item, { readyAtMs: atMs, energyGate: true, energyActive: true, energyReady: true,
             cooldownObserved: true, progressPercent: 100, progressObserved: true,
-            progressThresholdPercent: rule.progressThresholdPercent });
-    } else if (rule.skillId === TOAH_SPIRIT_SKILL_ID) {
-        Object.assign(item, { progressPercent: rule.progressThresholdPercent, progressObserved: true,
+            energyReadyAtMs: atMs, fullEnergyMode: rule.fullEnergyMode,
             progressThresholdPercent: rule.progressThresholdPercent });
     } else if (isCumulativeCooldownSkill(rule.skillId)) {
         item.cumulativeCooldownSeconds = rule.cumulativeCooldownSeconds;

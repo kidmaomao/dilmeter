@@ -14,6 +14,8 @@
     "verify:lancer-kpi": "node scripts/verify-lancer-kpi.mjs",
     "verify:aim-kpi-sampling": "node scripts/verify-aim-kpi-sampling.mjs",
     "verify:dorcha": "node scripts/verify-dorcha.mjs",
+    "verify:damage-mode": "node scripts/verify-damage-mode.mjs",
+    "verify:skill-sources": "node scripts/verify-skill-sources.mjs",
     "verify:team-dps": "node scripts/verify-team-dps.mjs",
     "verify:team-dps-peaks": "node scripts/verify-team-dps-peaks.mjs",
     "verify:v152": "node scripts/verify-v152.mjs",

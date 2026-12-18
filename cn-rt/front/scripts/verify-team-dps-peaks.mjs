@@ -56,6 +56,32 @@ try {
     assert.equal(peak.effects.find(e => e.name === '万钧之力').target, '覆盖未确认');
     assert.equal(peak.effects.find(e => e.name === '攻击力增加').newlyApplied, true);
     assert.deepEqual(new Set(peak.effects.slice(0, 3).map(e => e.name)), new Set(['时间扭曲', '崩坏波动', '万钧之力']), 'named support effects remain visible before common conditions');
+    const user = (id, hits) => ({ entityId: id, label: id, damages: hits });
+    const attack = (AtMs, extra = {}) => ({ At: Math.floor(AtMs / 1000), AtMs, Damage: 123, ...extra });
+    const timing = { sourceId: 'ally', targetId: 'self', start: 106.25, end: 107.5, estimated: false, fromRoster: false };
+    const scorePeak = explain(timeline.total.at(-1), [
+        user('self', [106249, 106250, 107499, 107500].map(ms => attack(ms))),
+        user('other', [attack(107000)]), user('late', [attack(107000)]),
+    ], 100, { actors: context.actors, scoreWindows: [timing, timing, { ...timing, targetId: 'late', fromRoster: true, estimated: true }] });
+    assert.equal(scorePeak.effects.length, 2, 'only covered damage recipients, once each');
+    const scoreEffect = scorePeak.effects.find(e => e.target === 'self');
+    assert.deepEqual([scoreEffect.name, scoreEffect.sourceId, scoreEffect.hits, scoreEffect.damage],
+        ['战场的震慑', 'ally', 2, 246], 'application inclusive, expiry exclusive, no double-count');
+    assert.ok(scorePeak.effects.find(e => e.target === 'late').note.includes('推算'));
+    const power = { CCId: 516, AttackerId: 'ally', At: 96, AtMs: 96500, DisableAtMs: 125000 };
+    const powerPeak = explain(timeline.total.at(-1), [user('self', [
+        attack(106499, { Conditions: [power], AwakeningAtMs: 96500 }),
+        attack(106500, { Conditions: [power] }),
+        attack(107000, { TargetConditions: [power] }),
+        attack(107050, { Conditions: [{ ...power, AtMs: 106700, DisableAtMs: 107050 }] }),
+        attack(107055, { Conditions: [{ ...power, AtMs: 106700, DisableAtMs: 0, DurationMs: 300 }] }),
+        attack(107060, { Conditions: [{ ...power, AtMs: 106700, DisableAtMs: 0, Snapshot:true }] }),
+    ]), user('other', [attack(107000, { AwakeningAtMs: 106999 })])], 100, context);
+    const awakening = powerPeak.effects.filter(e => e.key.startsWith('516:'));
+    assert.equal(awakening.length, 2);
+    assert.ok(awakening.every(e => e.hits === 1 && e.damage === 123));
+    assert.equal(awakening.find(e => e.target === 'self').sourceId, 'ally');
+    assert.ok(!powerPeak.effects.some(e => e.key === 'action:ally:58014'), 'do not duplicate a confirmed buff with a cast');
     const noAttacker = { ...player, damages: [{ At: 106, Damage: 1, Conditions: [{ CCId: 487, At: 102 }], TargetConditions: [{ CCId: 803, At: 103 }] }] };
     const inferred = explain(timeline.total.at(-1), [noAttacker], 100, context);
     assert.equal(inferred.effects.find(e => e.name === '时间扭曲').source, '自己', 'only confirmed self-use may fill missing self-condition attacker');

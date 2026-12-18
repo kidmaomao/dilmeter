@@ -418,6 +418,22 @@ func (s *liveBattleIndex) observe(e event.IEvent) {
 		for _, stat := range v.Stats {
 			a.stats[stat.StatId] = stat.Value
 		}
+	case *event.EventSkillState:
+		// The first damage can open the battle window after Awakening.
+		// Preserve the rising edge and any release, not a fresh activation.
+		if v.SkillId == 58014 && v.Scope == "burst-effect" {
+			copy := *v
+			copy.Sequence = 0
+			s.retainKpi(v.Id, &copy)
+		}
+	case *event.EventMusicPerformance:
+		// Preserve recent pre-fight notices across a live window change.
+		// Their original timestamps are history, never active conditions.
+		if v.Score != nil || v.ScoreEndForMs > 0 || v.ScoreRefreshForMs > 0 {
+			copy := *v
+			copy.Sequence = 0
+			s.retainKpi(v.Id, &copy)
+		}
 	case *event.EventCharacterConditionEnable:
 		s.retainMusicPerformance(v)
 		a := s.actor(v.Id)
@@ -437,6 +453,11 @@ func (s *liveBattleIndex) observe(e event.IEvent) {
 			delete(a.refreshPrevious, v.CCId)
 			if guarded && active != nil && v.At >= active.At && v.At-active.At <= 1 {
 				return
+			}
+			if v.CCId == 516 {
+				copy := *v
+				copy.Sequence = 0
+				s.retainKpi(v.Id, &copy)
 			}
 			delete(a.conditions, v.CCId)
 		}

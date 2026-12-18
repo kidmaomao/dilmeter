@@ -91,6 +91,7 @@
                 :class="{
                     cooling: isCooling(item),
                     'ready-burst': isReadyBurst(item),
+                    'full-energy': hasFullEnergyMode(item.skillId) && item.energyReady,
                     persistent: item.alwaysVisible,
                     accumulating: isCumulativeAccumulating(item),
                     'progress-tracked': isProgressItem(item),
@@ -194,6 +195,7 @@ import {
     MAGNUM_BEST_SHOT_PROGRESS,
     calculateMagnumAimDisplayProgress,
     loadSkillCooldownSettings,
+    hasFullEnergyMode, FULL_ENERGY_FLASH_MS, showEnergyReminder,
     shouldShowToahSpiritProgressOverlay,
     toahSpiritDisplayPercent,
     type AimReminderOverlayItem,
@@ -254,7 +256,7 @@ let nativeStateSequence = 0;
 const visibleItems = computed(() => items.value.filter((item) => {
     if (item.previewExpiresAtMs) return item.previewExpiresAtMs > nowMs.value;
     if (item.barOnly) return false;
-    if (item.energyGate) return item.alwaysVisible || item.energyReady;
+    if (item.energyGate) return showEnergyReminder(item, nowMs.value);
     if (isProgressItem(item)) return shouldShowToahSpiritProgressOverlay(item);
     if (item.alwaysVisible) return true;
     if (item.readyAtMs <= 0) return false;
@@ -562,6 +564,10 @@ function toahProgressMaskStyle(item: SkillCooldownOverlayItem) {
 
 function isReadyBurst(item: SkillCooldownOverlayItem) {
     if (item.energyGate && !item.energyReady) return false;
+    if (item.energyGate && hasFullEnergyMode(item.skillId)) {
+        const elapsed = nowMs.value - (item.energyReadyAtMs ?? 0);
+        return elapsed >= 0 && elapsed < FULL_ENERGY_FLASH_MS;
+    }
     if (isCumulativeAccumulating(item)) return false;
     if (item.readyAtMs <= 0) return false;
     const elapsed = nowMs.value - item.readyAtMs;
@@ -1385,6 +1391,20 @@ html.skill-overlay-page .v-application,
 
 .skill-overlay-item.ready-burst.persistent .skill-icon-shell {
     animation: skill-ready-persistent .92s cubic-bezier(.2, .82, .22, 1) both;
+}
+
+.skill-overlay-item.full-energy .skill-icon-shell {
+    border-color: #ffe767;
+    box-shadow: 0 0 6px #ffe28c, 0 0 14px #ffb94399;
+}
+
+.skill-overlay-item.full-energy.ready-burst .skill-icon-shell {
+    animation: energy-ready-pulse 1s ease-out 1;
+}
+
+@keyframes energy-ready-pulse {
+    0%, 100% { transform: scale(1); }
+    40% { transform: scale(1.24); filter: brightness(1.5); }
 }
 
 .skill-particle-field {

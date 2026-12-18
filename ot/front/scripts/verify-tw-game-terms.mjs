@@ -55,6 +55,12 @@ try {
             { Id: 'self', AttackerId: 'self', At: 7, DisableAt: 60, CCId: 192, Metadata: 'MFCP:f:80;LSMA:f:90;' },
             { Id: 'self', AttackerId: 'self', At: 8, DisableAt: 60, CCId: 193, Metadata: 'SPDPC:f:1.6;' },
         ] };
+    const twScore = build({ ...musicInput, musicPerformances: [...musicInput.musicPerformances,
+        { Id: 'teammate', AttackerId: 'self', At: 12, AtMs: 12000, Score: { Name: '戰場的震懾', MaxAttackPercent: 34 } },
+    ] }).rows.find(row => row.id === 'battle-score');
+    assert.equal(twScore.value, 1);
+    assert.equal(twScore.effectSeconds, 18);
+    assert.equal(text(twScore.label), '戰場的震懾');
     const twMusic = build(musicInput).rows.filter(row => row.id.startsWith('music-'));
     assert.deepEqual(twMusic.slice(0, 3).map(row => row.value), [96.7, 90, 80],
         'TW resources retain opening and teammate-received performance values after songs change');

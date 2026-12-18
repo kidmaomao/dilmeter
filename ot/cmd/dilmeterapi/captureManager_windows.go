@@ -94,6 +94,11 @@ func startCaptureManager(ctx context.Context, reader *packet.GameServerPacketRea
 			nicName, err := pcaputil.FindNicWithMode(acceleratorMode)
 			if err != nil {
 				logger.Println("automatic capture detection failed:", err)
+				if acceleratorMode {
+					// A four-second probe outlives a two-second tick. Drop that
+					// stale tick while the previous Npcap handles are closing.
+					ticker.Reset(captureDetectionInterval)
+				}
 				setAppStatus(appStatus{
 					State:       statusDetecting,
 					Message:     fmt.Sprintf("已发现游戏，但暂未捕获到数据：%v。将自动重试。", err),

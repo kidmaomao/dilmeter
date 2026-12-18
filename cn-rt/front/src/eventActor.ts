@@ -1,3 +1,4 @@
+import { AwakeningTracker, type AwakeningState } from "./awakening";
 import { recordFrenzySignal } from "./frenzyKpi";
 import { recordMusicPerformance, endMusicPerformances, eventIdMusicPerformance, type MusicPerformance } from "./musicPerformance";
 import { captureLanceMount } from "./lancerKpi";
@@ -58,7 +59,9 @@ export class ActorManager {
     /** Historical resource observations; a final statMap cannot describe a fight. */
     public statUpdates: protocols.eventStatUpdate[] = [];
     public arcanaSignals: protocols.eventArcanaSignal[] = [];
-    public musicPerformances: MusicPerformance[] = [];
+    // A score may arrive outside combat with no entity or damage tick.
+    private readonly awakening = new AwakeningTracker();
+    public musicPerformances: MusicPerformance[] = shallowReactive([]);
     public kpiAimSamples: import("./arcanaKpi").KpiAimSample[] = [];
     /** Health-bar reconciled damage; raw packets remain in damages. */
     public effectiveDamages: protocols.eventDamage[] = [];
@@ -88,10 +91,11 @@ export class ActorManager {
     ]);
 
     public onEvent(event: protocols.eventBase) {
+        this.awakening.observe(event);
         recordMusicPerformance(event, this.musicPerformances);
         recordFrenzySignal(event, this.arcanaSignals);
-        if (event.EventId === eventIdMusicPerformance) return;
         this.eventVersion += 1;
+        if (event.EventId === eventIdMusicPerformance) return;
         if (event.EventId === protocols.eventIdSkillCooldown) {
             this.skillCooldowns.push(event as protocols.eventSkillCooldown);
             return;
@@ -111,7 +115,10 @@ export class ActorManager {
         }
         if (event.EventId === protocols.eventIdLocalEntity) {
             const local = event as protocols.eventLocalEntity;
-            if (local.Reset || (this.localEntityId && local.Id !== this.localEntityId)) endMusicPerformances(this.musicPerformances, local.At);
+            if (local.Reset || (this.localEntityId && local.Id !== this.localEntityId)) {
+                this.awakening.states.clear();
+                endMusicPerformances(this.musicPerformances, local.At);
+            }
             if (local.Reset || local.Id !== this.localEntityId) {
                 for (const id of new Set([...Object.keys(this.entityMap), this.localEntityId])) {
                     if (id && id !== "0") this.resetKpiActor(id, local.At);
@@ -163,7 +170,7 @@ export class ActorManager {
 
             case protocols.eventIdDamage:
                 {
-                    const event_ = event as protocols.eventDamage;
+                    const event_ = this.awakening.annotate(event as protocols.eventDamage);
                     this.damages.push(event_);
                     (this.pendingHealthDamages[event_.TargetId] ??= []).push(event_);
 
@@ -402,6 +409,7 @@ export class ActorManager {
                 CCId: event.CCId,
                 DisableAt: event.DisableAt,
                 DisableAtMs: event.DisableAtMs ?? 0,
+                ...(event.CCId === 516 ? { AtMs: event.AtMs, Snapshot: event.Snapshot } : {}),
                 AttackerId: event.AttackerId,
                 Metadata: event.Metadata ?? "",
                 DurationMs: event.DurationMs ?? 0,
@@ -482,6 +490,7 @@ export class ActorManager {
 
     /** Release the previous window's pending work before replacing its actors. */
     public prepareSnapshot(): void {
+        this.awakening.states.clear();
         for (const actor of this.pendingReactiveActors) actor.flushPendingUpdate();
         this.pendingReactiveActors.clear();
         for (const id of Object.keys(this.activeEntityMap)) delete this.activeEntityMap[id];
@@ -494,11 +503,13 @@ export class ActorManager {
     }
 
     public restoreSnapshotResumeState(state: {
+        awakening?: [string, AwakeningState][];
         pendingHealthDamages: Record<string, protocols.eventDamage[]>;
         lastHealthMap: Record<string, number>;
         pendingStatMap: Record<string, Record<number, number>>;
         pendingConditionEvents?: Record<string, (protocols.eventCharacterConditionEnable | protocols.eventCharacterConditionDisable)[]>;
     }): void {
+        for (const [id, value] of state.awakening ?? []) this.awakening.states.set(id, { ...value });
         this.pendingHealthDamages = state.pendingHealthDamages;
         this.lastHealthMap = state.lastHealthMap;
         Object.assign(this.pendingStatMap, state.pendingStatMap);
@@ -514,6 +525,7 @@ export class ActorManager {
         this.skillCooldowns.length = 0;
         this.statUpdates.length = 0;
         this.arcanaSignals.length = 0;
+        this.awakening.states.clear();
         this.musicPerformances.length = 0;
         this.kpiAimSamples.length = 0;
         this.effectiveDamages.length = 0;
@@ -956,6 +968,7 @@ export class EntityActor extends BaseActor {
             CCId: event.CCId,
             DisableAt: event.DisableAt,
             DisableAtMs: event.DisableAtMs ?? 0,
+            ...(event.CCId === 516 ? { AtMs: event.AtMs, Snapshot: event.Snapshot } : {}),
             AttackerId: event.AttackerId,
             Metadata: event.Metadata ?? "",
             DurationMs: event.DurationMs ?? 0,
@@ -1257,6 +1270,7 @@ export class GroupActor extends BaseActor {
 }
 
 export type EntityDamage = {
+    AwakeningAtMs?: number;
     Id: string;
     At: number;
     AtMs?: number;
@@ -1272,6 +1286,8 @@ export type EntityDamage = {
 };
 
 export type EntityCondition = {
+    AtMs?: number;
+    Snapshot?: boolean;
     Id: string;
     At: number;
     CCId: number;

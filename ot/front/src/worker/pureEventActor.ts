@@ -1,3 +1,4 @@
+import { AwakeningTracker } from "../awakening";
 import { recordFrenzySignal } from "../frenzyKpi";
 import { recordMusicPerformance, endMusicPerformances, eventIdMusicPerformance, type MusicPerformance } from "../musicPerformance";
 import { captureLanceMount } from "../lancerKpi";
@@ -81,6 +82,7 @@ export class PureActorManager {
     public skillCooldowns: protocols.eventSkillCooldown[] = [];
     public statUpdates: protocols.eventStatUpdate[] = [];
     public arcanaSignals: protocols.eventArcanaSignal[] = [];
+    private readonly awakening = new AwakeningTracker();
     public musicPerformances: MusicPerformance[] = [];
     public effectiveDamages: protocols.eventDamage[] = [];
     public healthLosses: EntityHealthLoss[] = [];
@@ -95,7 +97,7 @@ export class PureActorManager {
     public activeEntityMap: Record<string, boolean> = {};
 
     public snapshotResumeState() {
-        return { pendingHealthDamages: this.pendingHealthDamages,
+        return { awakening: [...this.awakening.states], pendingHealthDamages: this.pendingHealthDamages,
             lastHealthMap: this.lastHealthMap, pendingStatMap: this.pendingStatMap,
             pendingConditionEvents: this.pendingConditionEvents };
     }
@@ -116,6 +118,7 @@ export class PureActorManager {
     }
 
     public onEvent(event: protocols.eventBase): void {
+        this.awakening.observe(event);
         recordMusicPerformance(event, this.musicPerformances);
         recordFrenzySignal(event, this.arcanaSignals);
         if (event.EventId === eventIdMusicPerformance) return;
@@ -138,7 +141,10 @@ export class PureActorManager {
         }
         if (event.EventId === protocols.eventIdLocalEntity) {
             const local = event as protocols.eventLocalEntity;
-            if (local.Reset || (this.localEntityId && local.Id !== this.localEntityId)) endMusicPerformances(this.musicPerformances, local.At);
+            if (local.Reset || (this.localEntityId && local.Id !== this.localEntityId)) {
+                this.awakening.states.clear();
+                endMusicPerformances(this.musicPerformances, local.At);
+            }
             if (local.Reset || local.Id !== this.localEntityId) {
                 for (const id of new Set([...Object.keys(this.entityMap), this.localEntityId])) {
                     if (id && id !== "0") this.resetKpiActor(id, local.At);
@@ -185,7 +191,7 @@ export class PureActorManager {
                 break;
 
             case protocols.eventIdDamage: {
-                const event_ = event as protocols.eventDamage;
+                const event_ = this.awakening.annotate(event as protocols.eventDamage);
                 this.damages.push(event_);
                 (this.pendingHealthDamages[event_.TargetId] ??= []).push(event_);
 
@@ -588,6 +594,7 @@ export class PureEntityActor extends PureBaseActor {
             CCId: event.CCId,
             DisableAt: event.DisableAt,
             DisableAtMs: event.DisableAtMs ?? 0,
+            ...(event.CCId === 516 ? { AtMs: event.AtMs, Snapshot: event.Snapshot } : {}),
             AttackerId: event.AttackerId,
             Metadata: event.Metadata ?? "",
             DurationMs: event.DurationMs ?? 0,

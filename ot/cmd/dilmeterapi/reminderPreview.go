@@ -119,6 +119,7 @@ func setReminderPreview(request reminderPreviewRequest, nowMs int64) {
 	}
 	for _, item := range request.Items {
 		item.UsedAtMs, item.ReadyAtMs = shift(item.UsedAtMs), shift(item.ReadyAtMs)
+		item.EnergyReadyAtMs = shift(item.EnergyReadyAtMs)
 		item.Generation, item.PreviewExpiresAtMs = uint64(nowMs), expires
 		item.X, item.Y = max(-32000, min(32000, item.X)), max(-32000, min(32000, item.Y))
 		put("skill:"+strconv.Itoa(int(item.SkillID)), reminderPreviewRequest{Items: []nativeSkillOverlayItem{item}})

@@ -91,6 +91,7 @@ func (runtime *nativeReminderRuntime) burstEffect(actor string, skill uint16, no
 func (runtime *nativeReminderRuntime) burstOverlay(now time.Time) ([]nativeBossMechanicOverlayItem, []nativeEffectTimerOverlayItem) {
 	items := []nativeBossMechanicOverlayItem{}
 	if !runtime.settings.Burst.Enabled {
+		runtime.scoreReminders, runtime.scoreCues = nil, nil
 		return items, nil
 	}
 	nowMs := now.UnixMilli()
@@ -165,7 +166,7 @@ func (runtime *nativeReminderRuntime) burstOverlay(now time.Time) ([]nativeBossM
 			items = append(items, separateBurstPopup(items, *powerEffect))
 		}
 	}
-	return items, nil
+	return runtime.appendScoreReminders(items, actors, nowMs), nil
 }
 
 // Display one known cooldown, independently of the cast/effect cards. A caster's
@@ -292,6 +293,9 @@ func burstPowerEffectGroup(item nativeBossMechanicOverlayItem) bool {
 }
 
 func burstPopupDimensions(item nativeBossMechanicOverlayItem) (int, int) {
+	if item.SkillID == scorePerformanceSkill && (item.Phase == "effect" || item.Phase == "cast") {
+		return 148, 76
+	}
 	if item.BrontasGuide != nil {
 		if v := item.BrontasGuide; v.Stage == "station" || v.Stage == "" && v.Clock != 0 && v.Player != nil {
 			return 320, 278

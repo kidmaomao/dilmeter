@@ -64,6 +64,9 @@ func TestCN149RawRequiresLocalConsentAndValidActivation(t *testing.T) {
 		{"foreign host", "example.com", "", `{"mode":"raw","riskAccepted":true}`, http.StatusForbidden},
 		{"foreign origin", "127.0.0.1:8030", "https://example.com", `{"mode":"raw","riskAccepted":true}`, http.StatusForbidden},
 		{"missing consent", "127.0.0.1:8030", "", `{"mode":"raw"}`, http.StatusForbidden},
+		{"reuse without consent", "127.0.0.1:8030", "", `{"mode":"raw","reuseSaved":true}`, http.StatusForbidden},
+		{"reuse foreign origin", "127.0.0.1:8030", "https://example.com", `{"mode":"raw","riskAccepted":true,"reuseSaved":true}`, http.StatusForbidden},
+		{"reuse with new code", "127.0.0.1:8030", "", `{"mode":"raw","riskAccepted":true,"reuseSaved":true,"activation":"invalid"}`, http.StatusBadRequest},
 		{"wrong activation", "127.0.0.1:8030", "http://127.0.0.1:8030", `{"mode":"raw","riskAccepted":true,"activation":"invalid","unlockCode":"invalid"}`, http.StatusUnprocessableEntity},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

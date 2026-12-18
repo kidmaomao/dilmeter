@@ -1,5 +1,7 @@
 import { strict as assert } from "node:assert";
 import { readFile } from "node:fs/promises";
+import { createServer } from "vite";
+import { fileURLToPath } from "node:url";
 
 const values = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {
@@ -11,8 +13,14 @@ Object.defineProperty(globalThis, "localStorage", {
     },
 });
 
+// Resolve the same extensionless imports as the application.
+const server = await createServer({
+    configFile: false, root: fileURLToPath(new URL("..", import.meta.url)),
+    server: { middlewareMode: true, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true },
+});
 const {
     SKILL_COOLDOWN_STORAGE_KEY,
+    makeSkillCooldownRule, saveSkillCooldownSettings, showEnergyReminder,
     calculateMagnumAimDisplayProgress,
     calculateMagnumAimTiming,
     summarizeMagnumAimSamples,
@@ -28,7 +36,7 @@ const {
     shouldRefreshSkillCooldownFromToah,
     techniqueCooldownActionFromCondition,
     toahSpiritDisplayPercent,
-} = await import("../src/skillCooldown.ts");
+} = await server.ssrLoadModule("/src/skillCooldown.ts").finally(() => server.close());
 
 localStorage.setItem(SKILL_COOLDOWN_STORAGE_KEY, JSON.stringify({
     iconSize: 40,
@@ -323,7 +331,7 @@ assert.equal(shouldShowToahSpiritProgressOverlay({
     progressObserved: true,
     progressPercent: 100,
     progressThresholdPercent: 95,
-}), false, "non-persistent Toah overlay disappears at full charge");
+}), true, "a full Toah gauge stays visible by default");
 assert.equal(shouldShowToahSpiritProgressOverlay({
     alwaysVisible: true,
     progressObserved: true,
@@ -384,8 +392,8 @@ assert.match(
 );
 assert.match(
     reportSource,
-    /function previewSkillCooldown\([\s\S]*?setTimeout\(\(\) => void previewSkillCooldownSound\(rule, false\), 900\)[\s\S]*?setTimeout\(\(\) => void previewSkillCooldownSound\(rule, false\), 900\)/,
-    "both Toah and ordinary position previews play the configured sound at animation completion",
+    /function previewSkillCooldown\([\s\S]*?if \(hasFullEnergyMode\(skillId\)\) \{\s*void previewSkillCooldownSound\(rule, false\)[\s\S]*?setTimeout\(\(\) => void previewSkillCooldownSound\(rule, false\), 900\)/,
+    "full-energy previews play immediately and ordinary previews wait for CD completion",
 );
 assert.match(
     reportSource,
@@ -458,7 +466,6 @@ console.log("skill cooldown sound, decaying cumulative cooldown, captured Spiral
 localStorage.setItem(SKILL_COOLDOWN_STORAGE_KEY, JSON.stringify({ coordinateVersion: 2, rules: { 59047: { skillId: 59047, enabled: true, alwaysVisible: true } } }));
 const energySettings = loadSkillCooldownSettings();
 assert.equal(energySettings.rules[59047].showEnergyPercent, true, 'legacy energy digits remain enabled');
-const { saveSkillCooldownSettings } = await import('../src/skillCooldown.ts');
 energySettings.rules[59047].showEnergyPercent = false;
 Object.defineProperty(globalThis, 'window', { value: { dispatchEvent: () => true }, configurable: true });
 saveSkillCooldownSettings(energySettings);
@@ -466,3 +473,34 @@ const energyReloaded = loadSkillCooldownSettings();
 assert.equal(energyReloaded.rules[59047].showEnergyPercent, false, 'energy digits toggle survives reload');
 assert.equal(energyReloaded.rules[59047].enabled, energySettings.rules[59047].enabled, 'digits toggle cannot hide icon');
 assert.equal(energyReloaded.rules[59047].alwaysVisible, energySettings.rules[59047].alwaysVisible, 'digits toggle cannot change visibility policy');
+
+for (const skillId of [27012, 59047]) {
+    const rule = makeSkillCooldownRule(skillId);
+    assert.equal(rule.progressThresholdPercent, 100);
+    assert.equal(rule.fullEnergyMode, "hold");
+    const full = { skillId, energyReady: true, alwaysVisible: false, energyReadyAtMs: 1_000 };
+    assert.equal(showEnergyReminder(full, 60_000), true);
+    for (const alwaysVisible of [true, false]) {
+        const once = { ...full, fullEnergyMode: "once", alwaysVisible };
+        assert.equal(showEnergyReminder({ ...once, energyReady: false }, 999), alwaysVisible);
+        assert.equal(showEnergyReminder(once, 1_000), true);
+        assert.equal(showEnergyReminder(once, 1_999), true);
+        assert.equal(showEnergyReminder(once, 2_000), false);
+        assert.equal(showEnergyReminder(once, 7_000), false);
+        assert.equal(showEnergyReminder({ ...once, energyReadyAtMs: 10_000 }, 10_000), true);
+    }
+}
+const almostFull = applyToahSpiritProgressObservation(undefined, 99.99, 100, 1_500);
+assert.equal(almostFull.fullChargeReached, false);
+assert.equal(almostFull.generation, 0);
+const full = applyToahSpiritProgressObservation(almostFull, 100, 100, 1_600);
+assert.equal(full.triggeredAtMs, 1_600);
+assert.equal(applyToahSpiritProgressObservation(full, 100, 100, 4_000).triggeredAtMs, 1_600);
+energySettings.rules[27012] = { ...makeSkillCooldownRule(27012), progressThresholdPercent: 95, fullEnergyMode: "once" };
+saveSkillCooldownSettings(energySettings);
+const restored = loadSkillCooldownSettings().rules;
+assert.equal(restored[27012].fullEnergyMode, "once");
+assert.equal(restored[27012].progressThresholdPercent, 100);
+assert.equal(restored[59047].fullEnergyMode, "hold");
+assert.equal(makeSkillCooldownRule(59085).fullEnergyMode, undefined);
+console.log("Full energy reminders verified, including per-skill settings and one-second expiry.");

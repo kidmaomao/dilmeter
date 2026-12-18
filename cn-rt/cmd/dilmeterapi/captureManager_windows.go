@@ -99,6 +99,11 @@ func startCaptureManager(ctx context.Context, reader *packet.GameServerPacketRea
 			}
 			if err != nil {
 				logger.Println("automatic capture detection failed:", err)
+				if acceleratorMode {
+					// A four-second probe outlives a two-second tick. Drop that
+					// stale tick while the previous Npcap handles are closing.
+					ticker.Reset(captureDetectionInterval)
+				}
 				if attempted, started := tryAlternateCapture(reader); attempted {
 					capturing = started
 					connectionMonitor = captureConnectionMonitor{lastPayloadAt: time.Now(), lastPayloadCount: reader.LivePayloadCount()}

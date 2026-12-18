@@ -25,6 +25,32 @@
    </div>
   </article>
   <p>{{ t('同一张卡片依次显示吟唱与生效状态。万钧觉醒从生效起计时 10 秒，举着或放下技能不会延长或缩短计时；收到明确的觉醒移除时结束。崩坏读取实际状态期限。多人同时享受万钧时合并在一个框内，玩家 ID 逐行显示并独立倒计时。其他提示自动错开。') }}</p>
+  <article class="score-settings">
+   <strong>{{ t('特殊樂譜') }}</strong><small>{{ t('戰場的震懾 · 約 10 秒後生效，每次更新後預計持續 20 秒') }}</small>
+   <div class="burst-line">
+    <label><input v-model="settings.score.enabled" type="checkbox" @change="emit('change')" />{{ t('樂譜生效提醒') }}</label>
+    <label>{{ t('演奏者') }}<select v-model="settings.score.allPerformers" @change="emit('change')">
+     <option :value="false">{{ t('依上方監測範圍') }}</option><option :value="true">{{ t('不限演奏者') }}</option>
+    </select></label>
+   </div>
+   <div class="burst-line burst-phase">
+    <label><input v-model="settings.score.leadEnabled" type="checkbox" @change="emit('change')" />{{ t('開始演奏時預告') }}</label>
+    <label><input v-model="settings.score.leadSound" :disabled="!settings.score.leadEnabled" type="checkbox" @change="emit('change')" />{{ t('演奏音效') }}</label>
+    <button type="button" @click="emit('previewScore', true)">{{ t('預覽演奏') }}</button>
+   </div>
+   <div class="burst-line burst-phase">
+    <label><input v-model="settings.score.countdown" type="checkbox" @change="emit('change')" />{{ t('生效倒數') }}</label>
+    <label><input v-model="settings.score.soundEnabled" type="checkbox" @change="emit('change')" />{{ t('生效音效') }}</label>
+    <button type="button" @click="emit('previewScore', false)">{{ t('預覽生效') }}</button>
+    <label v-if="!settings.score.countdown">{{ t('提示停留') }}<input v-model.number="settings.score.displaySeconds" type="number" min="1" max="30" step="1" @input="emit('change')" />{{ t('秒') }}</label>
+   </div>
+   <div class="burst-line">
+    <label>X<input v-model.number="settings.score.x" type="number" min="-32000" max="32000" @input="emit('change')" /></label>
+    <label>Y<input v-model.number="settings.score.y" type="number" min="-32000" max="32000" @input="emit('change')" /></label>
+    <label>{{ t('大小') }}<input v-model.number="settings.score.scalePercent" type="number" min="50" max="200" step="5" @input="emit('change')" />%</label>
+   </div>
+   <p>{{ t('開始演奏時先提示演奏者。本人收到加成後才顯示增益，更新時重新計時，不重複播放音效。停奏後保留剩餘時間，收到消失通知立即結束。') }}</p>
+  </article>
   </div>
  </section>
 </template>
@@ -34,7 +60,7 @@ import type { BurstRule, BurstSettings } from '@/burstReminder';
 const props = withDefaults(defineProps<{ settings: BurstSettings; dirty: boolean; saving: boolean; translate?: (value: string) => string }>(), { translate: (value: string) => value });
 const t = gameUiText;
 const phases: { key: 'ready' | 'cast' | 'effect'; name: string }[] = [{ key: 'ready', name: '冷却提醒' }, { key: 'cast', name: '吟唱倒计时' }, { key: 'effect', name: '生效状态与倒计时' }];
-const emit = defineEmits<{ change: []; save: []; preview: [rule: BurstRule, phase: 'ready' | 'cast' | 'effect' | 'cooldown' | 'alert'] }>();
+const emit = defineEmits<{ change: []; save: []; previewScore: [lead: boolean]; preview: [rule: BurstRule, phase: 'ready' | 'cast' | 'effect' | 'cooldown' | 'alert'] }>();
 </script>
 <style scoped>
 .burst-settings { margin: 8px 0; padding: 8px; border: 1px solid var(--ui-theme-border); color: var(--ui-theme-text); background: var(--ui-theme-raised); font-size: 10px; }

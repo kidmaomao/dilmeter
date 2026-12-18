@@ -10,8 +10,14 @@ import (
 	"gitlab.com/prilus/mabidilmeter/lib/packet"
 )
 
+const toahSkillID uint16 = 27012
+const fullEnergyFlashMs int64 = 1000
 const darkEnergySkillID uint16 = 59047
 const holyEnergySkillID uint16 = 59085
+
+func hasFullEnergyMode(id uint16) bool {
+	return id == toahSkillID || id == darkEnergySkillID
+}
 
 func isEnergySkill(id uint16) bool {
 	return id == darkEnergySkillID || id == holyEnergySkillID || packet.IsSpiritAwakeningSkill(id)
@@ -121,6 +127,11 @@ func (runtime *nativeReminderRuntime) evaluateEnergySkills(now time.Time) {
 		ready := rule.Enabled && active && observed && progress >= threshold &&
 			(id != darkEnergySkillID || (cd.UsedAtMs > 0 && cd.ReadyAtMs <= now.UnixMilli()))
 		if ready && !runtime.energyReady[id] {
+			// CD can finish long before the gauge fills. Time the reminder
+			// from the first observation where both requirements are met.
+			if id == darkEnergySkillID {
+				runtime.darkReadyAtMs = now.UnixMilli()
+			}
 			runtime.energyGeneration[id]++
 			if rule.SoundMode != "none" {
 				runtime.playNativeSkillSound(rule)

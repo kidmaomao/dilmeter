@@ -139,7 +139,9 @@ export function createBattleRecord(
             .filter((event) => playerIds.includes(event.Id) && inSession(event))
             .map((event) => ({ ...event })),
         musicPerformances: (actorManager.musicPerformances ?? [])
-            .filter((performance) => playerIds.includes(performance.AttackerId)
+            .filter((performance) => (playerIds.includes(performance.AttackerId)
+                || (performance.Score && (playerIds.includes(performance.Id)
+                    || performance.ScorePulses?.some(pulse => pulse.recipients.some(id => playerIds.includes(id))))))
                 && musicPerformanceInSession(performance, session.startAt, session.endAt))
             .map((performance) => ({ ...performance })),
         arcanaSignals: clipArcanaSignals(actorManager.arcanaSignals ?? [], playerIds, bossEntityId, session.startAt, session.endAt),

@@ -22,6 +22,7 @@ const (
 type cn149DamageModeRequest struct {
 	Mode         cn149DamageMode `json:"mode"`
 	RiskAccepted bool            `json:"riskAccepted"`
+	ReuseSaved   bool            `json:"reuseSaved"`
 	Activation   string          `json:"activation"`
 	UnlockCode   string          `json:"unlockCode"`
 }
@@ -31,6 +32,11 @@ func initialCN149DamageMode(saved cn149DamageMode, privateConfigReady bool) cn14
 		return cn149DamageRaw
 	}
 	return cn149DamageEstimate
+}
+
+func restoreCN149DamageMode(saved string) cn149DamageMode {
+	mode := cn149DamageMode(saved)
+	return initialCN149DamageMode(mode, mode == cn149DamageRaw && packet.UseSavedCN149DamageConfig())
 }
 
 func (t *eventPublisher) setCN149DamageMode(mode cn149DamageMode) {
@@ -56,7 +62,7 @@ func (t *eventPublisher) handleCN149DamageMode(w http.ResponseWriter, r *http.Re
 
 		t.cn149DamageModeMu.Lock()
 		defer t.cn149DamageModeMu.Unlock()
-		if request.Mode == cn149DamageRaw && !importCN149DamageKey(w, r, request) {
+		if request.Mode == cn149DamageRaw && !authorizeCN149DamageMode(w, r, request) {
 			return
 		}
 		if err := updateConfig(func(cfg *config) { cfg.CN149DamageMode = string(request.Mode) }); err != nil {
@@ -108,7 +114,7 @@ func isLocalCN149Request(r *http.Request) bool {
 		(origin == "" || strings.EqualFold(origin, "http://"+r.Host))
 }
 
-func importCN149DamageKey(w http.ResponseWriter, r *http.Request, request cn149DamageModeRequest) bool {
+func authorizeCN149DamageMode(w http.ResponseWriter, r *http.Request, request cn149DamageModeRequest) bool {
 	if !isLocalCN149Request(r) {
 		http.Error(w, "请在运行 Dilmeter 的电脑上输入密钥", http.StatusForbidden)
 		return false
@@ -120,6 +126,18 @@ func importCN149DamageKey(w http.ResponseWriter, r *http.Request, request cn149D
 	if !request.RiskAccepted {
 		http.Error(w, "请先确认使用风险", http.StatusForbidden)
 		return false
+	}
+
+	if request.ReuseSaved {
+		if request.Activation != "" || request.UnlockCode != "" {
+			http.Error(w, "不能同时使用已保存的配置和新激活码", http.StatusBadRequest)
+			return false
+		}
+		if !packet.UseSavedCN149DamageConfig() {
+			http.Error(w, "无法读取已保存的激活配置", http.StatusConflict)
+			return false
+		}
+		return true
 	}
 
 	var config cn149key.Config

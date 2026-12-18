@@ -172,14 +172,18 @@ export type SkillStat = {
     minNonCritDamage: number | null;
     /** 被動技能的觸發來源分布（依傷害降序）；主動技能為空陣列 */
     triggerSources: TriggerSource[];
+    /** Keep unmatched hits separate from real skill IDs. */
+    unmatchedTrigger?: TriggerDamage;
 };
 
 /** 被動技能的觸發來源 */
-export type TriggerSource = {
-    skillId: number;
+export type TriggerDamage = {
     damage: number;
     count: number;
+    minDamage: number;
+    maxDamage: number;
 };
+export type TriggerSource = TriggerDamage & { skillId: number };
 
 /** 單一玩家 Summary */
 export type PlayerSummary = {
@@ -516,6 +520,10 @@ const PASSIVE_DAMAGE_RATIO_RANGES = new Map<number, [number, number]>([
  */
 const TRIGGER_WINDOW_RATIO = 3.0;
 
+export function hasTriggerDetails(skillId: number): boolean {
+    return PASSIVE_DAMAGE_RATIO_RANGES.has(skillId);
+}
+
 /**
  * 不須顯示觸發來源的被動技能（反彈傷害等，來源非主動技能）
  * 58104=籠罩（反彈）
@@ -536,15 +544,20 @@ function findTriggerSource(sorted: EntityDamage[], i: number): EntityDamage | un
 
     for (let j = i - 1; j >= 0; j--) {
         const prev = sorted[j];
-        if (d.At - prev.At > window) break;
-        if (NO_CRIT_SKILL_IDS.has(prev.SkillId)) continue;
+        if (d.At - prev.At > Math.ceil(window)) break;
+        if (d.Id !== prev.Id || d.TargetId !== prev.TargetId || (d.PetId || "") !== (prev.PetId || "")) continue;
+        if (!prev.SkillId || prev.FromHealthDelta || NO_CRIT_SKILL_IDS.has(prev.SkillId)) continue;
+        // Keep packet order for same-second legacy logs. New logs allow a
+        // precise delay check even for multiple hits in the same second.
+        const elapsed = d.AtMs && prev.AtMs ? (d.AtMs - prev.AtMs) / 1000 : d.At - prev.At;
+        if (elapsed < 0 || elapsed > window) continue;
 
         if (ratioRange) {
             const ratio = prev.Damage > 0 ? d.Damage / prev.Damage : -1;
             if (ratio >= ratioRange[0] && ratio <= ratioRange[1]) {
                 return prev;            // 比例完全符合，優先採用
             }
-            if (!fallback) fallback = prev;  // 備選：時間最近的主動技能
+            if (!fallback && elapsed <= TRIGGER_WINDOW) fallback = prev;  // 備選：時間最近的主動技能
         } else {
             return prev;               // 無比例限制，直接取最近的
         }
@@ -661,20 +674,20 @@ function buildSkillStats(damages: EntityDamage[], individualEffectiveTime: numbe
     // ── 觸發來源推斷 ────────────────────────────────────────────
     // sorted by time for backward-search
     const sorted = [...damages].sort((a, b) => a.At - b.At);
-    // passiveSkillId → triggerSkillId → { damage, count }
-    const triggerMap = new Map<number, Map<number, { damage: number; count: number }>>();
-
+    // Each passive hit goes into exactly one bucket, including unresolved hits.
+    const triggerMap = new Map<number, Map<number | undefined, TriggerDamage>>();
     for (let i = 0; i < sorted.length; i++) {
         const d = sorted[i];
-        if (!NO_CRIT_SKILL_IDS.has(d.SkillId)) continue;
-
-        const trigger = findTriggerSource(sorted, i);
-        if (!trigger) continue;
-
-        if (!triggerMap.has(d.SkillId)) triggerMap.set(d.SkillId, new Map());
-        const src = triggerMap.get(d.SkillId)!;
-        const cur = src.get(trigger.SkillId) ?? { damage: 0, count: 0 };
-        src.set(trigger.SkillId, { damage: cur.damage + d.Damage, count: cur.count + 1 });
+        if (!hasTriggerDetails(d.SkillId)) continue;
+        const id = findTriggerSource(sorted, i)?.SkillId;
+        let sources = triggerMap.get(d.SkillId);
+        if (!sources) triggerMap.set(d.SkillId, sources = new Map());
+        const stat = sources.get(id) ?? { damage: 0, count: 0, minDamage: d.Damage, maxDamage: d.Damage };
+        stat.damage += d.Damage;
+        stat.count++;
+        stat.minDamage = Math.min(stat.minDamage, d.Damage);
+        stat.maxDamage = Math.max(stat.maxDamage, d.Damage);
+        sources.set(id, stat);
     }
 
     const effectiveMinutes = individualEffectiveTime / 60;
@@ -684,11 +697,12 @@ function buildSkillStats(damages: EntityDamage[], individualEffectiveTime: numbe
         const noCrit = NO_CRIT_SKILL_IDS.has(skillId);
 
         // 整理觸發來源（依傷害降序）
-        const triggerSources: TriggerSource[] = noCrit
-            ? [...(triggerMap.get(skillId) ?? [])].map(([tid, v]) => ({
-                skillId: tid, damage: v.damage, count: v.count,
-              })).sort((a, b) => b.damage - a.damage)
-            : [];
+        const sources = triggerMap.get(skillId);
+        const triggerSources: TriggerSource[] = [];
+        sources?.forEach((stats, id) => {
+            if (id !== undefined) triggerSources.push({ skillId: id, ...stats });
+        });
+        triggerSources.sort((a, b) => b.damage - a.damage || b.count - a.count || a.skillId - b.skillId);
 
         return {
             skillId,
@@ -706,6 +720,7 @@ function buildSkillStats(damages: EntityDamage[], individualEffectiveTime: numbe
             maxNonCritDamage: (s.totalHits - s.critHits) > 0     ? s.maxNonCrit : null,
             minNonCritDamage: (s.totalHits - s.critHits) > 0     ? s.minNonCrit : null,
             triggerSources,
+            unmatchedTrigger: sources?.get(undefined),
         };
     });
 }

@@ -129,11 +129,16 @@ func nativeSkillReminderItemVisible(item nativeSkillOverlayItem, nowMs int64) bo
 	if item.PreviewExpiresAtMs > 0 {
 		return item.PreviewExpiresAtMs > nowMs
 	}
-	if item.EnergyGate {
-		return !item.BarOnly && (item.AlwaysVisible || item.EnergyReady)
-	}
 	if item.BarOnly {
 		return false
+	}
+	if item.EnergyGate {
+		// The charging gauge must not keep a completed one-shot alert open.
+		if item.EnergyReady && hasFullEnergyMode(item.SkillID) && item.FullEnergyMode == "once" {
+			elapsed := nowMs - item.EnergyReadyAtMs
+			return item.EnergyReadyAtMs > 0 && elapsed >= 0 && elapsed < fullEnergyFlashMs
+		}
+		return item.AlwaysVisible || item.EnergyReady
 	}
 	if item.ProgressObserved != nil {
 		progress, threshold := 0.0, 95.0
@@ -143,7 +148,7 @@ func nativeSkillReminderItemVisible(item nativeSkillOverlayItem, nowMs int64) bo
 		if item.ProgressThresholdPercent != nil {
 			threshold = *item.ProgressThresholdPercent
 		}
-		return item.AlwaysVisible || (*item.ProgressObserved && progress >= threshold && progress < 100)
+		return item.AlwaysVisible || (*item.ProgressObserved && progress >= threshold)
 	}
 	return item.AlwaysVisible || (item.ReadyAtMs > 0 && nowMs >= item.ReadyAtMs && nowMs-item.ReadyAtMs < 2600)
 }

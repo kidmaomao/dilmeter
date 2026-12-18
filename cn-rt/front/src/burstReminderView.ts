@@ -1,4 +1,5 @@
-import type { BurstRule } from './burstReminder';
+import { SCORE_LEAD_MS, SCORE_DURATION_MS } from './scoreTiming';
+import type { BurstRule, ScoreDisplay } from './burstReminder';
 import type { BossMechanicOverlayItem } from './skillCooldown';
 
 export const BURST_PREVIEW_MS = 8000;
@@ -22,6 +23,7 @@ export function burstRemainingText(endsAtMs: number, nowMs: number): string {
 }
 
 export function burstPopupDimensions(item: BossMechanicOverlayItem): { width: number; height: number } {
+ if (item.skillId === 10003 && (item.phase === 'effect' || item.phase === 'cast')) return { width: 148, height: 76 };
  if (item.brontasGuide) {
   const v=item.brontasGuide;
   return {width:320,height:v.stage==='station' || (!v.stage && !!v.clock && !!v.player) ? 278 : 224};
@@ -48,6 +50,17 @@ export function createBurstPreview(rule: BurstRule, phase: BurstPreviewPhase, no
   nextReadySoon: phase === 'alert', skillId: rule.skillId, skillName: rule.name, phase: phase === 'alert' ? 'cooldown' : phase,
   compact: phase === 'cooldown', orientation: rule.orientation, hideCountdown: phase === 'ready', icon: 'mdi-alert-decagram',
   x: rule.cast.x, y: rule.cast.y, scalePercent: rule.cast.scalePercent,
+  startedAtMs: nowMs, endsAtMs: nowMs + BURST_PREVIEW_MS, previewExpiresAtMs: nowMs + BURST_PREVIEW_MS, generation: nowMs,
+ };
+}
+
+export function createScorePreview(score: ScoreDisplay, nowMs = Date.now(), lead = false): BossMechanicOverlayItem {
+ const name = lead ? '演奏中' : '+35%', actorName = '预览队友', skillName = lead ? '特殊乐谱' : '战场的震慑';
+ const scoreEstimateMs = lead ? nowMs + SCORE_LEAD_MS : score.countdown ? nowMs + SCORE_DURATION_MS : undefined;
+ return {
+  key: 'burst-preview-score', name, actorName, skillName, label: [actorName, skillName, lead ? name : '最大攻击力 ' + name].join(' · '),
+  skillId: 10003, phase: lead ? 'cast' : 'effect', icon: 'mdi-music', hideCountdown: !scoreEstimateMs, timingUnknown: true, scoreEstimateMs,
+  x: score.x, y: score.y, scalePercent: score.scalePercent,
   startedAtMs: nowMs, endsAtMs: nowMs + BURST_PREVIEW_MS, previewExpiresAtMs: nowMs + BURST_PREVIEW_MS, generation: nowMs,
  };
 }

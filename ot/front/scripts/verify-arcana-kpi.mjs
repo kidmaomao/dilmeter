@@ -155,7 +155,7 @@ try {
     const sonicBoss = actor("boss", [[0, [condition(1176, 0, "SBPD:f:23;")]], [10, [condition(277, 10), condition(1176, 10, "SBPD:f:100;")]], [20, []]]);
     const saint = build({ ...input, player: musicPlayer, boss: sonicBoss, jobName: "圣光颂唱者" });
     assert.equal(metric(saint, "sonic-protection").value, 23);
-    assert.equal(saint.rows.length, 6, "protection shares one row; Vivace magic attack and casting speed each have a row");
+    assert.equal(saint.rows.length, 7, "battle score count and duration share a single additional row");
     assert.equal(metric(saint, "sonic-magic-protection"), undefined);
     assert.ok(Math.abs(metric(saint, "sonic-curtain").value - 64.7737) < 1e-8, "curtain uses the damage-reduction ratio, not either absorption quantity; immunity peaks excluded");
     assert.equal(metric(saint, "sonic-curtain").unit, "%");
@@ -572,7 +572,11 @@ try {
     assert.equal(boundsRecord.snapshot.arcanaSignals[0].UpperValue, 200, "pre-fight checkpoint range survives export");
     hydrateFromSnapshot(boundsRecord.snapshot, manager, collector);
     assert.deepEqual(metric(fighterReport(manager.arcanaSignals, { session: { ...session, startAt: 1 } }), "energy-idle"), originalBounds);
+    const score = { Name: "战场的震慑", MaxAttackPercent: 35, MinAttackPercent: 35 };
+    const scoreEvent = { EventId: 23, Id: "player", At: 8, AtMs: 8123, CCId: 0, AttackerId: "", DisableAt: 0, Score: score };
     const openingMusic = [
+        { EventId: 11, Id: "player", At: 0, Reliable: true },
+        scoreEvent, { ...scoreEvent, At: -40, AtMs: -40000 },
         appearance("player", 8001), appearance("boss", 7601),
         { EventId: 4, ...condition(680, -90, "MCMBAMAX:f:999;", { DisableAt: -1 }) },
         { EventId: 4, ...condition(680, -70, "MCMBAMAX:f:998;") }, // unknown duration
@@ -600,10 +604,86 @@ try {
     const liveMusic = new ActorManager(new DamageCollectorManager());
     for (const event of openingMusic) liveMusic.onEvent(event);
     assert.deepEqual(musicReport(liveMusic).rows, openingReport.rows, "live and worker performance evidence agree");
+    assert.deepEqual(liveMusic.musicPerformances.filter(p => p.Score), manager.musicPerformances.filter(p => p.Score));
+    assert.equal(liveMusic.entityMap.player.conditionMap[0], undefined);
+    const { personalScoreApplications, scoreHistoryNdjson, scoreDurationMs } = await server.ssrLoadModule("/src/musicPerformance.ts");
+    const timeline = [
+        { EventId: 11, Id: "player", At: 1, Reliable: true },
+        { EventId: 23, Id: "bard", At: 2, AtMs: 2100, ScoreCue:"start" },
+        { ...scoreEvent, At:12, AtMs:12150 },
+        { EventId: 23, Id: "player", At:22, AtMs:22210, ScoreRefreshForMs:12150 },
+        { EventId: 23, Id: "player", At:22, AtMs:22210, ScoreRefreshForMs:12150 },
+        { EventId: 23, Id: "bard", At:26, AtMs:26000, ScoreCue:"stop" },
+    ];
+    const fromLog = events => personalScoreApplications(buildEventSnapshot(events.map(JSON.stringify).join("\n")).musicPerformances,"player");
+    assert.equal(fromLog(timeline).length,1);
+    assert.equal(scoreDurationMs(fromLog(timeline)[0]),30060);
+    const endEvent = { EventId: 23, Id:"player", At:42, AtMs:42217, ScoreEndForMs:12150 };
+    const measured = fromLog([...timeline,endEvent]);
+    assert.deepEqual(measured[0].RefreshAtMs,[22210]);
+    assert.equal(scoreDurationMs(measured[0]),30067);
+    const archived = buildEventSnapshot(scoreHistoryNdjson(measured));
+    assert.deepEqual(personalScoreApplications(archived.musicPerformances,archived.localEntityId),measured);
+    const { battleScoreWindows } = await server.ssrLoadModule("/src/scoreTiming.ts");
+    const full = [...timeline, endEvent].map(e => e.Score ? { ...e, AttackerId: "bard", ScoreRecipients: ["bard", "player", "left", "left"] }
+        : e.ScoreRefreshForMs ? { ...e, ScoreRecipients: ["bard", "player", "late"] } : e);
+    const scoreUsers = buildEventSnapshot(full.map(JSON.stringify).join("\n")).musicPerformances;
+    const roster = battleScoreWindows(scoreUsers);
+    assert.equal(roster.length, 4);
+    assert.equal(roster.find(item => item.targetId === "player").end, 42.217);
+    assert.equal(roster.find(item => item.targetId === "left").end, 32.15, "missing recipients do not inherit a later refresh");
+    assert.equal(roster.find(item => item.targetId === "late").start, 22.21);
+    assert.equal(roster.find(item => item.targetId === "bard").end, 42.21);
+    assert.equal(scoreHistoryNdjson(personalScoreApplications(scoreUsers, "player")), scoreHistoryNdjson(measured), "standalone export does not include recipient or performer IDs");
+    const scoreKpi = (performances, id = "bard", startAt = 0, endAt = 50) => metric(build({ ...input, player: actor(id),
+        jobName: "圣光颂唱者", session: { ...session, startAt, endAt }, musicPerformances: performances }), "battle-score");
+    const measuredKpi = scoreKpi(scoreUsers);
+    assert.equal(measuredKpi.value, 1, "refreshes and recipients do not inflate applications");
+    assert.equal(measuredKpi.status, "measured");
+    const realClock = { ...scoreUsers[0], At: 1700000000, AtMs: 1700000000657, ScorePulses: [],
+        Score: { ...score, RefreshAtMs: [1700000010750,1700000020810,1700000031000,1700000041212] } };
+    assert.equal(scoreKpi([realClock], "bard", 1700000000, 1700000100).effectSeconds, 60.555, "preserve milliseconds at large epoch timestamps");
+    assert.ok(Math.abs(measuredKpi.effectSeconds - 30.067) < 1e-7);
+    assert.equal(scoreKpi(scoreUsers, "player").value, 0, "beneficiary is not the performer");
+    assert.equal(scoreKpi(scoreUsers, "bard", 25, 40).effectSeconds, 15, "the observed interval clips to the fight");
+    assert.equal(scoreKpi(scoreUsers, "bard", 43).value, 0);
+    assert.equal(metric(openingReport, "battle-score").status, "missing-data");
+    const second = { ...scoreUsers[0], At: 25, AtMs: 25000, Score: score, ScorePulses: [] };
+    const two = scoreKpi([...scoreUsers, ...scoreUsers, second]);
+    assert.equal(two.value, 2);
+    assert.equal(two.status, "estimated");
+    assert.ok(Math.abs(two.effectSeconds - 32.85) < 1e-7, "overlap counted once");
+    const powerSignal = (AtMs, Active) => ({ EventId: 18, Id: "player", At: Math.floor(AtMs / 1000), AtMs, Active, Scope: "burst-effect", SkillId: 58014 });
+    const combat = [appearance("player", 8001), appearance("boss", 7601),
+        { ...scoreEvent, At: -5, AtMs: -5000, AttackerId: "player", ScoreRecipients: ["player","ally"] },
+        powerSignal(1100, true), damage(2), powerSignal(3000, true), powerSignal(4000, false), damage(5),
+        { ...damage(11), AtMs: 11100 }, powerSignal(20000, true), damage(21),
+        { EventId: 5, Id: "player", CCId: 516, At: 22 }, damage(23), damage(30)];
+    const powerSnapshot = buildEventSnapshot(combat.map(JSON.stringify).join("\n"));
+    const stamps = rows => rows.map(d => d.AwakeningAtMs);
+    const expectedStamps = [1100,1100,undefined,20000,undefined,undefined];
+    assert.deepEqual(stamps(powerSnapshot.entities.player.applyDamages), expectedStamps);
+    const liveCollector = new DamageCollectorManager(), livePower = new ActorManager(liveCollector);
+    for (const e of combat) livePower.onEvent(e);
+    assert.deepEqual(stamps(livePower.entityMap.player.applyDamages), expectedStamps);
+    const saved = parseBattleRecord(JSON.stringify(createBattleRecord(livePower, liveCollector, "boss", "player", { bossName: "music" }))).snapshot;
+    assert.deepEqual(stamps(saved.entities.player.applyDamages), expectedStamps);
+    assert.equal(scoreKpi(saved.musicPerformances, "player", 2, 30).effectSeconds, 13, "pre-fight score remains in battle record");
+    assert.equal(battleScoreWindows(saved.musicPerformances).find(item => item.targetId === "ally").fromRoster, true);
+    const history = personalScoreApplications(liveMusic.musicPerformances, "player");
+    assert.deepEqual(history.map(row => row.atMs), [8123, -40000]);
+    assert.equal(personalScoreApplications(liveMusic.musicPerformances, "other").length, 0);
+    const scoreLog = scoreHistoryNdjson(history);
+    assert.ok(!scoreLog.includes('"player"'));
+    const scoreOnly = buildEventSnapshot(scoreLog);
+    assert.equal(scoreOnly.damages.length, 0);
+    assert.deepEqual(personalScoreApplications(scoreOnly.musicPerformances, scoreOnly.localEntityId), history);
     const openingRecord = createBattleRecord(manager, collector, "boss", "player", { bossName: "music" });
     assert.equal(openingRecord.snapshot.entities["non-attacker"], undefined);
     hydrateFromSnapshot(parseBattleRecord(JSON.stringify(openingRecord)).snapshot, manager, collector);
     assert.deepEqual(musicReport(manager).rows, openingReport.rows, "recipient need not attack or remain in the saved actor roster");
+    assert.deepEqual(manager.musicPerformances.filter(p => p.Score).map(p => [p.AtMs, p.Score]), [[8123, score]],
+        "an expired score is excluded without inventing a confirmed end or overture KPI");
     const checkpointMusic = new ActorManager(new DamageCollectorManager());
     checkpointMusic.onEvent(appearance("player", 8001));
     checkpointMusic.onEvent({ EventId: 23, ...condition(680, -5, "MCMBAMAX:f:96.7;", { DisableAt: 50 }) });

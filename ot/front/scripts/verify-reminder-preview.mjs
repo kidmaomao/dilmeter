@@ -17,6 +17,14 @@ try {
         if (id === 59000) assert.equal(item.readyAtMs, 100900);
         if ([59047, 59085, 35111, 35130].includes(id)) assert.equal(item.energyReady, true);
         if (id === 27000) assert.equal(item.persistent, true);
+        if ([27012, 59047].includes(id)) {
+            assert.equal(item.energyReady, true);
+            assert.equal(item.progressPercent, 100);
+            assert.equal(item.energyReadyAtMs, 100000);
+            const once = createSkillReminderPreview({ ...rule, fullEnergyMode: "once" }, "test", "icon.png", 100000).items[0];
+            assert.equal(once.previewExpiresAtMs, 101000);
+            assert.equal(once.fullEnergyMode, "once");
+        }
     }
     const calls = [];
     let finishFirst;

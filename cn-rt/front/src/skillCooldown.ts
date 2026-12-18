@@ -2,6 +2,9 @@ import { DARK_ENERGY_SKILL_ID, isEnergySkill, isSpiritAwakeningSkill } from "./s
 import type { EffectTimerOverlayItem } from "./effectTimer";
 import { DEFAULT_DORCHA_THRESHOLD, normalizeDorchaThreshold, normalizeDorchaScalePercent } from "./dorcha";
 
+export type FullEnergyMode = "hold" | "once";
+export const FULL_ENERGY_FLASH_MS = 1000;
+
 export type SkillCooldownSoundMode = "default" | "none" | "custom";
 export type SkillCooldownOwnerMode = "auto" | "player" | "pet";
 
@@ -18,12 +21,13 @@ export interface SkillCooldownRule {
     cumulativeCooldownSeconds: number;
     alwaysVisible: boolean;
     showEnergyPercent?: boolean;
+    fullEnergyMode?: FullEnergyMode;
     /** Auto uses the action source owner; explicit modes handle ambiguous skills. */
     ownerMode: SkillCooldownOwnerMode;
     soundMode: SkillCooldownSoundMode;
     customSoundId: string;
     customSoundName: string;
-    /** Toah Spirit (27012) reminder threshold; ignored by ordinary skills. */
+    /** Configurable for Holy Energy. Toah and Dark Energy require 100%. */
     progressThresholdPercent: number;
     /** Dorcha Mastery: warn only when quantity is strictly below this value. */
     quantityThreshold: number;
@@ -97,10 +101,12 @@ export interface SkillCooldownOverlayItem extends SkillCooldownRuntime {
     iconUrl: string;
     alwaysVisible: boolean;
     showEnergyPercent?: boolean;
+    fullEnergyMode?: FullEnergyMode;
     barOnly?: boolean;
     x: number;
     y: number;
-    /** Present only for the Toah Spirit progress reminder. */
+    /** Separate from the CD deadline, which can precede the full gauge. */
+    energyReadyAtMs?: number;
     energyGate?: boolean;
     energyActive?: boolean;
     energyReady?: boolean;
@@ -168,6 +174,7 @@ export interface BossMechanicOverlayItem {
     laserHits?: number;
     laserFirstAtMs?: number;
     reminderText?: string;
+    scoreEstimateMs?: number;
     brontasGuide?: import("./brontasGuide").BrontasGuideView;
     tornadoStartsAtMs?: number;
     tornadoTarget?: "self" | "teammate" | "unknown";
@@ -247,6 +254,23 @@ export const MAGNUM_BEST_SYSTEM_AIM_RATE = 0.7;
 export const MAGNUM_BEST_SHOT_PROGRESS = 0.85;
 export const TOAH_SPIRIT_SKILL_ID = 27012;
 export const TOAH_SPIRIT_STAT_ID = 198;
+
+export function hasFullEnergyMode(id: number) {
+    return id === TOAH_SPIRIT_SKILL_ID || id === DARK_ENERGY_SKILL_ID;
+}
+
+function fullEnergyModeFor(id: number, mode?: FullEnergyMode): FullEnergyMode | undefined {
+    return hasFullEnergyMode(id) ? (mode === "once" ? "once" : "hold") : undefined;
+}
+
+export function showEnergyReminder(item: Pick<SkillCooldownOverlayItem,
+    "skillId" | "energyReady" | "alwaysVisible" | "energyReadyAtMs" | "fullEnergyMode">, nowMs: number): boolean {
+    if (!item.energyReady) return item.alwaysVisible;
+    if (!hasFullEnergyMode(item.skillId) || item.fullEnergyMode !== "once") return true;
+    const at = item.energyReadyAtMs ?? 0;
+    return at > 0 && nowMs >= at && nowMs - at < FULL_ENERGY_FLASH_MS;
+}
+
 export const DEFAULT_TOAH_PROGRESS_THRESHOLD = 95;
 export const SPIRAL_BURST_SKILL_ID = 59145;
 export const CHARGING_STRIKE_SKILL_ID = 59104;
@@ -466,7 +490,7 @@ export function shouldShowToahSpiritProgressOverlay(
     if (!item.progressObserved) return false;
     const progress = Math.min(100, Math.max(0, Number(item.progressPercent) || 0));
     const threshold = Math.min(100, Math.max(1, Number(item.progressThresholdPercent) || DEFAULT_TOAH_PROGRESS_THRESHOLD));
-    return progress >= threshold && progress < 100;
+    return progress >= threshold;
 }
 
 export interface ToahSpiritProgressRuntime {
@@ -519,7 +543,8 @@ export function applyToahSpiritProgressObservation(
         };
     }
 
-    const progressPercent = clampNumber(numericProgress, 0, 100, 0, 1);
+    // Preserve the server value. Rounding 99.99 to 100 would also reset CDs early.
+    const progressPercent = Math.min(100, Math.max(0, numericProgress));
     const threshold = clampNumber(rawThreshold, 1, 100, DEFAULT_TOAH_PROGRESS_THRESHOLD);
     // The server can publish tiny floating-point corrections. Only a genuine
     // spend/reset (more than five points down) re-arms alerts, matching the
@@ -675,11 +700,12 @@ export function makeSkillCooldownRule(skillId: number, x = 600, y = 180): SkillC
         cumulativeCooldownSeconds: DEFAULT_CUMULATIVE_COOLDOWN_SECONDS,
         alwaysVisible: isEnergySkill(skillId),
         showEnergyPercent: true,
+        fullEnergyMode: fullEnergyModeFor(skillId),
         ownerMode: "auto",
         soundMode: "default",
         customSoundId: "",
         customSoundName: "",
-        progressThresholdPercent: isEnergySkill(skillId) ? 100 : DEFAULT_TOAH_PROGRESS_THRESHOLD,
+        progressThresholdPercent: isEnergySkill(skillId) || skillId === TOAH_SPIRIT_SKILL_ID ? 100 : DEFAULT_TOAH_PROGRESS_THRESHOLD,
         quantityThreshold: DEFAULT_DORCHA_THRESHOLD,
         scalePercent: 100,
         x: clampNumber(x, -32000, 32000, 600),
@@ -744,6 +770,7 @@ export function loadSkillCooldownSettings(): SkillCooldownSettings {
                     ),
                     alwaysVisible: Boolean(value.alwaysVisible),
                     showEnergyPercent: value.showEnergyPercent !== false,
+                    fullEnergyMode: fullEnergyModeFor(skillId, value.fullEnergyMode),
                     ownerMode: value.ownerMode === "player" || value.ownerMode === "pet" ? value.ownerMode : "auto",
                     soundMode: value.soundMode === "none" || value.soundMode === "custom" ? value.soundMode : "default",
                     customSoundId: sanitizeText(value.customSoundId, 128),
@@ -752,9 +779,9 @@ export function loadSkillCooldownSettings(): SkillCooldownSettings {
                     scalePercent: normalizeDorchaScalePercent(value.scalePercent),
                     progressThresholdPercent: clampNumber(
                         value.progressThresholdPercent,
-                        skillId === DARK_ENERGY_SKILL_ID || isSpiritAwakeningSkill(skillId) ? 100 : 1,
+                        hasFullEnergyMode(skillId) || isSpiritAwakeningSkill(skillId) ? 100 : 1,
                         100,
-                        isEnergySkill(skillId) ? 100 : DEFAULT_TOAH_PROGRESS_THRESHOLD,
+                        isEnergySkill(skillId) || skillId === TOAH_SPIRIT_SKILL_ID ? 100 : DEFAULT_TOAH_PROGRESS_THRESHOLD,
                     ),
                     x: clampNumber(value.x, -32000, 32000, fallbackX),
                     y: clampNumber(value.y, -32000, 32000, fallbackY),
@@ -896,15 +923,16 @@ export function saveSkillCooldownSettings(settings: SkillCooldownSettings) {
         rule.soundMode = rule.soundMode === "none" || rule.soundMode === "custom" ? rule.soundMode : "default";
         rule.ownerMode = rule.ownerMode === "player" || rule.ownerMode === "pet" ? rule.ownerMode : "auto";
         rule.showEnergyPercent = rule.showEnergyPercent !== false;
+        rule.fullEnergyMode = fullEnergyModeFor(rule.skillId, rule.fullEnergyMode);
         rule.customSoundId = sanitizeText(rule.customSoundId, 128);
         rule.customSoundName = sanitizeText(rule.customSoundName, 180);
         rule.quantityThreshold = normalizeDorchaThreshold(rule.quantityThreshold);
         rule.scalePercent = normalizeDorchaScalePercent(rule.scalePercent);
         rule.progressThresholdPercent = clampNumber(
             rule.progressThresholdPercent,
-            rule.skillId === DARK_ENERGY_SKILL_ID || isSpiritAwakeningSkill(rule.skillId) ? 100 : 1,
+            hasFullEnergyMode(rule.skillId) || isSpiritAwakeningSkill(rule.skillId) ? 100 : 1,
             100,
-            isEnergySkill(rule.skillId) ? 100 : DEFAULT_TOAH_PROGRESS_THRESHOLD,
+            isEnergySkill(rule.skillId) || rule.skillId === TOAH_SPIRIT_SKILL_ID ? 100 : DEFAULT_TOAH_PROGRESS_THRESHOLD,
         );
         rule.x = clampNumber(rule.x, -32000, 32000, 600);
         rule.y = clampNumber(rule.y, -32000, 32000, 180);

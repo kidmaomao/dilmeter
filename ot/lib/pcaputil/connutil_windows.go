@@ -55,6 +55,7 @@ type mibTCPTableOwnerPID struct {
 type connectionInfo struct {
 	ServerIP   string
 	ServerPort string
+	LocalIP    string // Only pin a proxy flow. Direct connections may roam across channels.
 	LocalPort  string
 }
 
@@ -90,15 +91,7 @@ func FindNicWithDiagnosticMode(acceleratorMode bool) (string, error) {
 	return findNicWithOptions(acceleratorMode, true)
 }
 
-func findNicWithOptions(acceleratorMode bool, diagnosticMode bool) (string, error) {
-	setSelectedCaptureFilter("")
-	rows, err := getTCPRows()
-	if err != nil {
-		logger.Println("getTCPRows failed:", err)
-		return "", err
-	}
-
-	devices := getCaptureDevices()
+func connectionCandidates(rows []mibTCPRowOwnerPID, devices []captureDevice, acceleratorMode bool, lookup func(uint32) (string, error)) []connectionWithNic {
 	deviceMap := getCaptureDeviceMap(devices)
 	var candidates []connectionWithNic
 	seen := make(map[string]struct{})
@@ -108,7 +101,7 @@ func findNicWithOptions(acceleratorMode bool, diagnosticMode bool) (string, erro
 			continue
 		}
 
-		name, nameErr := processName(row.OwningPID)
+		name, nameErr := lookup(row.OwningPID)
 		if nameErr != nil {
 			continue
 		}
@@ -124,18 +117,22 @@ func findNicWithOptions(acceleratorMode bool, diagnosticMode bool) (string, erro
 		isClient := strings.EqualFold(name, "Client.exe")
 		isConfiguredServer := constants.MatchesConfiguredGameServer(remoteIP.String(), remotePortText)
 
+		peerDevice, peerOnHost := deviceMap[remoteIP.String()]
+		localPeer := remoteIP.IsLoopback() || remoteIP.Equal(localIP) || peerOnHost
+		proxy := acceleratorMode && isClient && !isConfiguredServer && (localPeer || remoteIP.IsPrivate())
+
 		priority := -1
 		reason := ""
 		switch {
 		case isClient && isConfiguredServer:
 			priority = 0
 			reason = "Client.exe 直连游戏服务器"
-		case acceleratorMode && isClient && remoteIP.IsLoopback():
+		case proxy && localPeer:
 			priority = 1
 			reason = "Client.exe 本地代理连接"
-		case acceleratorMode && isClient && remoteIP.IsPrivate():
+		case proxy:
 			priority = 2
-			reason = "Client.exe 虚拟网卡连接"
+			reason = "Client.exe 内网代理候选"
 		case acceleratorMode && isConfiguredServer:
 			priority = 3
 			reason = "加速器进程持有的游戏服务器连接"
@@ -151,8 +148,12 @@ func findNicWithOptions(acceleratorMode bool, diagnosticMode bool) (string, erro
 			ServerPort: remotePortText,
 			LocalPort:  fmt.Sprintf("%d", localPort),
 		}
+		if proxy && !localIP.IsUnspecified() {
+			connInfo.LocalIP = localIP.String()
+		}
+		filter := connectionCaptureFilter(connInfo)
 		appendCandidate := func(device captureDevice, candidateReason string, candidatePriority int) {
-			key := fmt.Sprintf("%s|%s|%d|%d", device.name, remoteIP.String(), remotePort, localPort)
+			key := device.name + "|" + filter
 			if _, exists := seen[key]; exists {
 				return
 			}
@@ -167,11 +168,25 @@ func findNicWithOptions(acceleratorMode bool, diagnosticMode bool) (string, erro
 			})
 		}
 
+		// A local proxy can listen on this PC's LAN address. The TCP table
+		// then points at the physical NIC, but the frames never leave the host.
+		// Npcap's dedicated loopback device need not advertise an IPv4 address.
+		if proxy {
+			for _, device := range devices {
+				if device.isLoopback() {
+					appendCandidate(device, reason+"（Npcap 回环）", priority*10)
+				}
+			}
+		}
 		mappedDevice, mapped := deviceMap[localIP.String()]
 		if mapped {
 			appendCandidate(mappedDevice, reason, priority*10)
 		} else {
 			logger.Printf("Could not map local IP %s to an Npcap device for %s", localIP.String(), reason)
+		}
+
+		if proxy && peerOnHost {
+			appendCandidate(peerDevice, reason+"（代理所在网卡）", priority*10+1)
 		}
 
 		// Route-mode accelerators can keep the original game-server socket in
@@ -186,13 +201,6 @@ func findNicWithOptions(acceleratorMode bool, diagnosticMode bool) (string, erro
 		}
 	}
 
-	if len(candidates) == 0 {
-		if acceleratorMode {
-			return "", errors.New("未找到 Client.exe、加速器服务器连接或可用的 Npcap 网卡")
-		}
-		return "", errors.New("no Client.exe network connections found")
-	}
-
 	sort.SliceStable(candidates, func(i, j int) bool {
 		return candidates[i].priority < candidates[j].priority
 	})
@@ -201,6 +209,48 @@ func findNicWithOptions(acceleratorMode bool, diagnosticMode bool) (string, erro
 		candidates = candidates[:maxCandidates]
 	}
 
+	return candidates
+}
+
+func findNicWithOptions(acceleratorMode bool, diagnosticMode bool) (string, error) {
+	setSelectedCaptureFilter("")
+	rows, err := getTCPRows()
+	if err != nil {
+		logger.Println("getTCPRows failed:", err)
+		return "", err
+	}
+
+	devices := getCaptureDevices()
+	candidates := connectionCandidates(rows, devices, acceleratorMode, processName)
+	if len(candidates) == 0 {
+		if acceleratorMode {
+			return "", errors.New("未找到 Client.exe、加速器服务器连接或可用的 Npcap 网卡")
+		}
+		return "", errors.New("no Client.exe network connections found")
+	}
+
+	loopbacks := 0
+	if acceleratorMode {
+		for _, device := range devices {
+			if device.isLoopback() {
+				loopbacks++
+			}
+		}
+		logger.Printf("Accelerator discovery: devices=%d loopback=%d", len(devices), loopbacks)
+	}
+	nicName, err := probeConnectionCandidates(candidates, acceleratorMode, diagnosticMode)
+	if err != nil && acceleratorMode && loopbacks == 0 {
+		for _, candidate := range candidates {
+			conn := candidate.connInfo
+			if conn.LocalIP != "" && (conn.LocalIP == conn.ServerIP || net.ParseIP(conn.ServerIP).IsLoopback()) {
+				return "", errors.New("检测到本机代理，但未找到 Npcap 回环接口。请检查 Npcap 安装和服务状态")
+			}
+		}
+	}
+	return nicName, err
+}
+
+func probeConnectionCandidates(candidates []connectionWithNic, acceleratorMode, diagnosticMode bool) (string, error) {
 	logger.Printf("Testing %d connection candidate(s) in parallel, accelerator mode=%v", len(candidates), acceleratorMode)
 	testCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
@@ -245,27 +295,17 @@ func findNicWithOptions(acceleratorMode bool, diagnosticMode bool) (string, erro
 
 	select {
 	case winner := <-resultCh:
-		updateFilterWithConnection(winner.connInfo)
-		setSelectedCaptureFilter("")
-		logger.Printf("Success: parsed game packets through %s", winner.reason)
-		cancel()
-		return winner.nicName, nil
+		return selectCaptureCandidate(winner), nil
 	case <-doneCh:
 		select {
 		case winner := <-resultCh:
-			updateFilterWithConnection(winner.connInfo)
-			setSelectedCaptureFilter("")
-			logger.Printf("Success: parsed game packets through %s", winner.reason)
-			return winner.nicName, nil
+			return selectCaptureCandidate(winner), nil
 		default:
 		}
 	case <-testCtx.Done():
 		select {
 		case winner := <-resultCh:
-			updateFilterWithConnection(winner.connInfo)
-			setSelectedCaptureFilter("")
-			logger.Printf("Success: parsed game packets through %s", winner.reason)
-			return winner.nicName, nil
+			return selectCaptureCandidate(winner), nil
 		default:
 		}
 		logger.Printf("Connection probe deadline reached; returning without waiting for stuck devices")
@@ -281,9 +321,22 @@ func findNicWithOptions(acceleratorMode bool, diagnosticMode bool) (string, erro
 	}
 
 	if acceleratorMode {
-		return "", errors.New("已找到候选连接，但尚未解析到洛奇数据；请切换一次地图。若持续出现，UU 路由模式可能未向 Npcap 暴露虚拟网卡流量")
+		return "", errors.New("已找到连接，尚未识别到洛奇数据。请在游戏中切换地图，仍无数据时可尝试更换加速模式")
 	}
 	return "", errors.New("no game packets found on any Client.exe connection")
+}
+
+func selectCaptureCandidate(winner connectionWithNic) string {
+	updateFilterWithConnection(winner.connInfo)
+	// Keep the same endpoints after discovery. Several game connections
+	// can share one proxy listener, including during a channel switch.
+	filter := ""
+	if winner.connInfo.LocalIP != "" {
+		filter = connectionCaptureFilter(winner.connInfo)
+	}
+	setSelectedCaptureFilter(filter)
+	logger.Printf("Success: parsed game packets through %s on %s", winner.reason, winner.friendlyName)
+	return winner.nicName
 }
 
 func setSelectedCaptureFilter(filter string) {
@@ -292,8 +345,8 @@ func setSelectedCaptureFilter(filter string) {
 	selectedFilterMu.Unlock()
 }
 
-// SelectedCaptureFilter returns the relaxed filter selected by the diagnostic
-// fallback. An empty value means the normal configured server filter is used.
+// SelectedCaptureFilter preserves a validated proxy or diagnostic filter.
+// An empty value means the normal configured server filter is used.
 func SelectedCaptureFilter() string {
 	selectedFilterMu.RLock()
 	defer selectedFilterMu.RUnlock()
@@ -397,7 +450,13 @@ func HasActiveCaptureConnection() bool {
 type captureDevice struct {
 	name        string
 	description string
+	flags       uint32
 	addresses   []string
+}
+
+func (d captureDevice) isLoopback() bool {
+	const pcapIfLoopback = 0x1 // PCAP_IF_LOOPBACK
+	return d.flags&pcapIfLoopback != 0 || strings.EqualFold(d.name, `\Device\NPF_Loopback`)
 }
 
 func getCaptureDevices() []captureDevice {
@@ -415,6 +474,7 @@ func getCaptureDevices() []captureDevice {
 		}
 		device := captureDevice{
 			name:        pcapDevice.Name,
+			flags:       pcapDevice.Flags,
 			description: description,
 		}
 		for _, address := range pcapDevice.Addresses {
@@ -441,17 +501,20 @@ func getCaptureDeviceMap(devices []captureDevice) map[string]captureDevice {
 
 func updateFilterWithConnection(connInfo connectionInfo) {
 	constants.UseActiveConnection(connInfo.ServerIP, connInfo.ServerPort, connInfo.LocalPort)
-	logger.Printf("Filter updated with connection: %s:%s -> 0.0.0.0:%s",
-		connInfo.ServerIP, connInfo.ServerPort, connInfo.LocalPort)
+	logger.Printf("Filter updated with connection: %s", connectionCaptureFilter(connInfo))
 }
 
 func connectionCaptureFilter(connInfo connectionInfo) string {
-	return fmt.Sprintf(
+	filter := fmt.Sprintf(
 		"tcp and src host %s and src port %s and dst port %s",
 		connInfo.ServerIP,
 		connInfo.ServerPort,
 		connInfo.LocalPort,
 	)
+	if connInfo.LocalIP != "" {
+		filter += " and dst host " + connInfo.LocalIP
+	}
+	return filter
 }
 
 func testNicForPackets(ctx context.Context, nicName string, filter string) bool {

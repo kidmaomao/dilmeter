@@ -25,7 +25,9 @@ type cn149DamageDecoder struct {
 
 var importedCN149DamageDecoder atomic.Pointer[cn149DamageDecoder]
 
-var initialCN149DamageDecoder = sync.OnceValues(func() (*cn149DamageDecoder, error) {
+var initialCN149DamageDecoder = sync.OnceValues(readSavedCN149DamageDecoder)
+
+func readSavedCN149DamageDecoder() (*cn149DamageDecoder, error) {
 	dir, err := cn149key.PrivateDir()
 	if err != nil {
 		return nil, err
@@ -35,7 +37,7 @@ var initialCN149DamageDecoder = sync.OnceValues(func() (*cn149DamageDecoder, err
 		return decoder, err
 	}
 	return loadCN149DamageDecoder(filepath.Join(dir, "cn149-damage.json"))
-})
+}
 
 var reportCN149ParseError sync.Once
 
@@ -71,10 +73,23 @@ func newCN149DamageDecoder(config []byte) (*cn149DamageDecoder, error) {
 	return &cn149DamageDecoder{block: block, iv: [aes.BlockSize]byte(config[cn149key.KeySize:])}, nil
 }
 
-// HasCN149DamageConfig reports whether the private configuration can be loaded.
+// Settings must reflect this Windows user's current storage, even if a
+// different client activated it after our first (cached) lookup failed.
+// Packet processing continues to use the in-memory decoder.
 func HasCN149DamageConfig() bool {
-	_, err := localCN149DamageDecoder()
+	_, err := readSavedCN149DamageDecoder()
 	return err == nil
+}
+
+// UseSavedCN149DamageConfig revalidates the saved configuration on explicit
+// selection. It never writes or replaces the user's protected file.
+func UseSavedCN149DamageConfig() bool {
+	decoder, err := readSavedCN149DamageDecoder()
+	if err != nil {
+		return false
+	}
+	importedCN149DamageDecoder.Store(decoder)
+	return true
 }
 
 func decodeLocalCN149Damage(data []byte, hit *CombatActionPacketHitInfo) error {

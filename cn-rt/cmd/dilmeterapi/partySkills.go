@@ -321,6 +321,7 @@ type nativeBurstRule struct {
 	Orientation           string             `json:"orientation"`
 }
 type nativeBurstSettings struct {
+	Score            nativeScoreDisplay         `json:"score"`
 	Enabled          bool                       `json:"enabled"`
 	IncludeSelf      bool                       `json:"includeSelf"`
 	IncludeTeammates bool                       `json:"includeTeammates"`
@@ -330,6 +331,7 @@ type nativeBurstSettings struct {
 
 func normalizeNativeBurstSettings(settings nativeBurstSettings) nativeBurstSettings {
 	settings.Volume = clampNativeReminderInt(settings.Volume, 0, 100, 80)
+	settings.Score.normalize()
 	rules := map[uint16]nativeBurstRule{}
 	for index, skill := range []uint16{59005, 58014} {
 		rule, exists := settings.Rules[skill]

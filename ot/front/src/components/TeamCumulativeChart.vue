@@ -88,9 +88,9 @@
                         <div>
                             <h4>{{ $ui("同期增益／减益 ") }}<small>{{ $ui("记录到生效或施放") }}</small></h4>
                             <ul class="peak-effects">
-                                <li v-for="effect in activePeak.effects.slice(0, 4)" :key="effect.key"><strong>{{ $ui(effect.name) }}</strong><span>{{ $ui(effect.source) }} · {{ $ui(effect.evidence === 'condition' ? `作用于 ${effect.target}` : '已施放，覆盖未确认') }}</span></li>
+                                <li v-for="effect in activePeak.effects.slice(0, 4)" :key="effect.key"><strong>{{ $ui(effect.name) }}</strong><span>{{ $ui(effect.source) }} · {{ $ui(effect.evidence === 'condition' ? `作用于 ${effect.target}` : '已施放，覆盖未确认') }}</span><span v-if="effect.hits">{{ effect.hits }} 次命中 · {{ formatCompact(effect.damage ?? 0) }} {{ $ui("伤害") }}<template v-if="effect.note"> · {{ $ui(effect.note) }}</template></span></li>
                             </ul>
-                            <details v-if="activePeak.effects.length > 4"><summary>{{ $ui("查看其余 ") }}{{ $ui(activePeak.effects.length - 4) }}{{ $ui(" 个状态") }}</summary><ul class="peak-effects"><li v-for="effect in activePeak.effects.slice(4)" :key="effect.key"><strong>{{ $ui(effect.name) }}</strong><span>{{ $ui(effect.source) }} · {{ $ui(effect.evidence === 'condition' ? `作用于 ${effect.target}` : '已施放，覆盖未确认') }}</span></li></ul></details>
+                            <details v-if="activePeak.effects.length > 4"><summary>{{ $ui("查看其余 ") }}{{ $ui(activePeak.effects.length - 4) }}{{ $ui(" 个状态") }}</summary><ul class="peak-effects"><li v-for="effect in activePeak.effects.slice(4)" :key="effect.key"><strong>{{ $ui(effect.name) }}</strong><span>{{ $ui(effect.source) }} · {{ $ui(effect.evidence === 'condition' ? `作用于 ${effect.target}` : '已施放，覆盖未确认') }}</span><span v-if="effect.hits">{{ effect.hits }} 次命中 · {{ formatCompact(effect.damage ?? 0) }} {{ $ui("伤害") }}<template v-if="effect.note"> · {{ $ui(effect.note) }}</template></span></li></ul></details>
                             <small v-if="!activePeak.effects.length">{{ $ui("该窗口没有记录到可识别的相关状态或施放。") }}</small>
                         </div>
                     </div>
@@ -109,6 +109,8 @@ import type { Options, SeriesOptionsType } from "highcharts";
 import type { EntityDamage } from "@/eventActor";
 import { buildTeamDpsTimeline, splitTeamSegments, type TeamDpsPoint, type TeamDpsMode } from "@/teamDps";
 import type { BattleVitalPoint, BattleInterval } from "@/battleChartHistory";
+import { battleScoreWindows } from "@/scoreTiming";
+import type { MusicPerformance } from "@/musicPerformance";
 import { explainDpsPeak, selectDpsPeaks, type PeakAction, type PeakActor } from "@/teamDpsPeaks";
 
 export type TeamChartPlayer = {
@@ -128,6 +130,7 @@ const props = defineProps({
     health: { type: Array as PropType<BattleVitalPoint[]>, default: () => [] },
     invulnerable: { type: Array as PropType<BattleInterval[]>, default: () => [] },
     mode: { type: String as PropType<"damage" | "dps">, default: "damage" },
+    musicPerformances: { type: Array as PropType<MusicPerformance[]>, default: () => [] },
     actions: { type: Array as PropType<PeakAction[]>, default: () => [] },
     actors: { type: Object as PropType<Record<string, PeakActor>>, default: () => ({}) },
     skillName: { type: Function as PropType<(id: number) => string> },
@@ -170,7 +173,8 @@ const peaks = computed(() => {
     const all = peakPlayerId.value === 'team-total';
     const points = all ? dpsTimeline.value.total : dpsTimeline.value.members.find(p => p.entityId === peakPlayerId.value)?.points ?? [];
     const players = all ? props.players : props.players.filter(p => p.entityId === peakPlayerId.value);
-    return selectDpsPeaks(points, windowSeconds.value).map(point => explainDpsPeak(point, players, props.startAt, props));
+    const context = { ...props, scoreWindows: battleScoreWindows(props.musicPerformances) };
+    return selectDpsPeaks(points, windowSeconds.value).map(point => explainDpsPeak(point, players, props.startAt, context));
 });
 const activePeak = computed(() => peaks.value.find(p => p.id === selectedPeakId.value) ?? peaks.value.reduce<(typeof peaks.value)[number] | undefined>((best, p) => !best || p.point.y > best.point.y ? p : best, undefined));
 

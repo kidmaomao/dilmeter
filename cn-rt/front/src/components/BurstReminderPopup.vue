@@ -1,5 +1,15 @@
 <template>
- <div class="burst-popup" :class="[phase, { compact: item.compact, 'cooldown-group': cooldownGroup, 'power-effect-group': powerEffectGroup, urgent, 'timing-unknown': item.timingUnknown, vertical: item.orientation === 'vertical' }]" :style="{ '--burst-progress': progress, width: `${dimensions.width}px`, height: `${dimensions.height}px` }" :title="title" role="status">
+ <div v-if="item.skillId === 10003 && (phase === 'effect' || phase === 'cast')" class="burst-popup score-notice" :style="{ width: dimensions.width + 'px', height: dimensions.height + 'px' }" :aria-label="item.label" role="status">
+  <div class="burst-skill-icon">
+   <img v-if="!iconFailed" src="/skill-icons/10003.png" alt="" @error="iconFailed = true" />
+   <v-icon v-else icon="mdi-music" aria-hidden="true" />
+  </div>
+  <div class="score-values">
+   <strong v-if="phase === 'effect'" class="score-percent" :class="{ 'score-long': item.name.length > 5 }">{{ item.name }}</strong>
+   <strong v-if="item.scoreEstimateMs" class="score-time">{{ burstRemainingText(item.scoreEstimateMs, nowMs) }}<small>s</small></strong>
+  </div>
+ </div>
+ <div v-else class="burst-popup" :class="[phase, { compact: item.compact, 'cooldown-group': cooldownGroup, 'power-effect-group': powerEffectGroup, urgent, 'timing-unknown': item.timingUnknown, vertical: item.orientation === 'vertical' }]" :style="{ '--burst-progress': progress, width: `${dimensions.width}px`, height: `${dimensions.height}px` }" :title="title" role="status">
   <div class="burst-skill-icon">
    <img v-if="!iconFailed && item.skillId" :src="`/skill-icons/${item.skillId}.png`" :alt="t(skillName)" @error="iconFailed = true" />
    <v-icon v-else icon="mdi-flash" aria-hidden="true" />
@@ -81,4 +91,12 @@ const title = computed(() => `${t(skillName.value)} · ${powerEffectGroup.value 
 .burst-effect-roster { flex-shrink: 0; padding: 0 3px; box-sizing: border-box; }
 .burst-effect-player { height: 18px; line-height: 18px; justify-content: space-between; }
 .burst-effect-player b { font-size: 11px; font-weight: 600; }
+.burst-popup.score-notice { flex: none; flex-direction: row; gap: 5px; padding: 4px 6px 4px 9px; border-color: #c09b5b; background: #181f22f6; }
+.score-values { flex: 1; min-width: 0; display: grid; align-content: center; text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.score-values strong { line-height: 32px; font-weight: 700; }
+.score-percent { font-size: 23px; color: #ffd179; }
+.score-percent.score-long { font-size: 19px; }
+.score-time { font-size: 26px; color: #89dec9; }
+.score-time:only-child { font-size: 29px; }
+.score-time small { margin-left: 1px; font-size: 17px; }
 </style>

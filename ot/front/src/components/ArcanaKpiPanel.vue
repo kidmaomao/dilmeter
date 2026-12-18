@@ -21,7 +21,8 @@
             <div v-for="item in report.rows" :key="item.id" class="arcana-kpi-row">
                 <dt>{{ $game(item.label) }}</dt>
                 <dd>
-                    <strong v-if="item.value !== null">{{ formatValue(item.value) }}<template v-if="item.upperValue !== undefined && formatValue(item.upperValue) !== formatValue(item.value)">～{{ formatValue(item.upperValue) }}</template><small>{{ $game(item.unit) }}</small></strong>
+                    <strong v-if="item.value !== null && item.effectSeconds !== undefined">{{ item.value }} 次（{{ item.status === "estimated" ? $ui("约 ") : "" }}{{ formatValue(item.effectSeconds) }} 秒）</strong>
+                    <strong v-else-if="item.value !== null">{{ formatValue(item.value) }}<template v-if="item.upperValue !== undefined && formatValue(item.upperValue) !== formatValue(item.value)">～{{ formatValue(item.upperValue) }}</template><small>{{ $game(item.unit) }}</small></strong>
                     <span v-else class="arcana-kpi-unavailable">{{ $ui(statusText(item.status)) }}</span>
                     <span v-if="item.samples !== undefined && item.value !== null" class="arcana-kpi-samples">{{ item.samples }}{{ $game(" 个样本") }}</span>
                 </dd>

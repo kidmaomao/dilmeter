@@ -8,6 +8,8 @@ export type SnapshotBody = {
 };
 
 export type SnapshotCondition = {
+    AtMs?: number;
+    Snapshot?: boolean;
     Id: string;
     At: number;
     CCId: number;
@@ -35,6 +37,7 @@ export type SnapshotItem = {
 };
 
 export type SnapshotDamage = {
+    AwakeningAtMs?: number;
     Id: string;
     At: number;
     AtMs?: number;
@@ -93,6 +96,7 @@ export type WorkerSnapshot = {
     selectedTargetId?: string;
     activeEntityMap?: Record<string, boolean>;
     resumeState?: {
+        awakening?: [string, import("../awakening").AwakeningState][];
         pendingHealthDamages: Record<string, any[]>;
         lastHealthMap: Record<string, number>;
         pendingStatMap: Record<string, Record<number, number>>;

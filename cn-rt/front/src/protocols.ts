@@ -42,6 +42,7 @@ export type eventEntityDisappear = eventBase & {
 }
 
 export type eventDamage = eventBase & {
+    AwakeningAtMs?: number;
     EventId: 3;
     /** Exact packet time for grouping repeated mechanism feedback packets. */
     AtMs?: number;
@@ -145,7 +146,7 @@ export type eventSkillState = eventBase & {
     EventId: 18;
     AtMs: number;
     SkillId: number;
-    Scope: "aim" | "active";
+    Scope: "aim" | "active" | "burst-effect";
     Active: boolean;
     TargetId?: string;
 }

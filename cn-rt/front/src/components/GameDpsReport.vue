@@ -119,6 +119,26 @@
 
                     <ArcanaKpiPanel v-if="arcanaKpiReport" :report="arcanaKpiReport" v-model:lance-heat-bonus="lanceHeatBonus" :sample="isDesignPreview && !summary" />
 
+                    <section v-if="scoreApplications.length" class="score-history" aria-label="本人特殊乐谱记录">
+                        <header>
+                            <strong>本人特殊乐谱记录</strong>
+                            <span>收到消失通知后显示实测时长</span>
+                            <button class="game-button" type="button" @click="exportScoreHistory">导出乐谱记录</button>
+                        </header>
+                        <ul>
+                            <li v-for="entry in scoreApplications" :key="`${entry.atMs}-${entry.Name}`">
+                                <time>{{ fmtBattleClock(entry.atMs / 1000) }}</time>
+                                <time v-if="entry.EndedAtMs">→ {{ fmtBattleClock(entry.EndedAtMs / 1000) }}</time>
+                                <strong>{{ entry.Name }}</strong>
+                                <span>最大攻击力 <b>+{{ entry.MaxAttackPercent }}%</b></span>
+                                <span v-if="entry.MinAttackPercent">最小攻击力 <b>+{{ entry.MinAttackPercent }}%</b></span>
+                                <span v-if="entry.RefreshAtMs?.length">刷新 {{ entry.RefreshAtMs.length }} 次</span>
+                                <span v-if="entry.durationMs">{{ entry.EndedAtMs ? "实测" : "预计" }} {{ (entry.durationMs / 1000).toFixed(entry.EndedAtMs ? 3 : 1) }} 秒</span>
+                                <span v-else>时长未知</span>
+                            </li>
+                        </ul>
+                    </section>
+
                     <section class="condition-panel" aria-label="状态效果">
                         <header class="condition-panel-header">
                             <button
@@ -409,26 +429,58 @@
                     </div>
 
                     <div v-if="skillRows.length" class="skill-scroll">
-                        <div v-for="skill in skillRows" :key="skill.skillId" class="skill-row skill-grid">
-                            <div class="skill-progress-track" aria-hidden="true">
-                                <span :style="{ width: `${skill.barRatio * 100}%` }" />
-                            </div>
-                            <div class="skill-name-cell">
-                                <img
-                                    class="skill-icon"
-                                    :src="skill.iconUrl"
-                                    :alt="`${skill.name}技能图标`"
-                                    @error="useFallbackIcon"
-                                />
-                                <span class="skill-name-text">{{ skill.name }}</span>
-                            </div>
-                            <span>{{ fmtGameNumber(skill.totalDamage) }}</span>
-                            <span>{{ fmtGameNumber(skill.dps) }}</span>
-                            <span>{{ fmtPct(skill.ratio) }}</span>
-                            <span>{{ fmtGameNumber(skill.maxDamage) }}</span>
-                            <span>{{ skill.totalHits || "-" }}</span>
-                            <span>{{ skill.critHits }}({{ skill.noCritRate ? "—" : fmtPct(skill.critRate) }})</span>
-                        </div>
+                        <template v-for="skill in skillRows" :key="skill.skillId">
+                            <component
+                                :is="skill.expandable ? 'button' : 'div'"
+                                :type="skill.expandable ? 'button' : undefined"
+                                class="skill-row skill-grid"
+                                :aria-expanded="skill.expandable ? expandedSkills.has(skill.skillId) : undefined"
+                                :aria-controls="expandedSkills.has(skill.skillId) ? 'skill-sources-' + skill.skillId : undefined"
+                                :title="skill.expandable ? skill.name + ' · 触发来源' : undefined"
+                                @click="skill.expandable && toggleSkillSources(skill.skillId, $event)"
+                            >
+                                <div class="skill-progress-track" aria-hidden="true">
+                                    <span :style="{ width: `${skill.barRatio * 100}%` }" />
+                                </div>
+                                <div class="skill-name-cell" :class="{ 'has-sources': skill.expandable }">
+                                    <img
+                                        class="skill-icon"
+                                        :src="skill.iconUrl"
+                                        :alt="`${skill.name}技能图标`"
+                                        @error="useFallbackIcon"
+                                    />
+                                    <span class="skill-name-text">{{ skill.name }}</span>
+                                    <v-icon v-if="skill.expandable" :icon="expandedSkills.has(skill.skillId) ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="17" aria-hidden="true" />
+                                </div>
+                                <span>{{ fmtGameNumber(skill.totalDamage) }}</span>
+                                <span>{{ fmtGameNumber(skill.dps) }}</span>
+                                <span>{{ fmtPct(skill.ratio) }}</span>
+                                <span>{{ fmtGameNumber(skill.maxDamage) }}</span>
+                                <span>{{ skill.totalHits || "-" }}</span>
+                                <span>{{ skill.critHits }}({{ skill.noCritRate ? "—" : fmtPct(skill.critRate) }})</span>
+                            </component>
+                            <section v-if="skill.expandable && expandedSkills.has(skill.skillId)"
+                                :id="'skill-sources-' + skill.skillId" class="skill-sources" :aria-label="skill.name + ' · 触发来源'">
+                                <div class="skill-source-head skill-grid">
+                                    <span title="根据同一目标的命中时间和伤害比例推测。每次追加命中计一次。">推测触发技能</span>
+                                    <span>累计伤害</span><span>平均伤害</span><span>占该项伤害</span>
+                                    <span>最大伤害</span><span>触发次数</span><span>最小伤害</span>
+                                </div>
+                                <div v-for="source in skillSources(skill)" :key="source.skillId ?? 'unknown'" class="skill-source skill-grid">
+                                    <div class="source-skill">
+                                        <img v-if="source.skillId !== undefined" :src="skillIconUrl(source.skillId)" alt="" @error="useFallbackIcon" />
+                                        <v-icon v-else icon="mdi-help-circle-outline" size="20" aria-hidden="true" />
+                                        <span :title="source.name">{{ source.name }}</span>
+                                    </div>
+                                    <span>{{ fmtGameNumber(source.damage) }}</span>
+                                    <span>{{ fmtGameNumber(source.damage / source.count) }}</span>
+                                    <span>{{ fmtPct(source.damage / skill.totalDamage) }}</span>
+                                    <span>{{ fmtGameNumber(source.maxDamage) }}</span>
+                                    <strong>{{ source.count }}</strong>
+                                    <span>{{ fmtGameNumber(source.minDamage) }}</span>
+                                </div>
+                            </section>
+                        </template>
                     </div>
 
                     <div v-else class="empty-combat-state">
@@ -750,9 +802,15 @@
                                     <input v-model.number="rule.quantityThreshold" type="number" min="1" max="15" step="1" @change="markSkillCooldownSettingsDirty" />
                                     <span>点时弹框</span>
                                 </label>
-                                <span v-else-if="rule.skillId === 59047">能量满 100% 且 CD 完成后提示</span>
+                                <label v-else-if="hasFullEnergyMode(rule.skillId)" title="两种模式每轮只播放一次提示音">
+                                    满能量提醒
+                                    <select v-model="rule.fullEnergyMode" @change="markSkillCooldownSettingsDirty">
+                                        <option value="hold">持续显示至消耗</option>
+                                        <option value="once">仅闪一次（1 秒）</option>
+                                    </select>
+                                </label>
                                 <span v-else-if="isSpiritAwakeningSkill(rule.skillId)">充能满 100% 后提示，连续实体化触发时保持</span>
-                                <label v-else-if="rule.skillId === TOAH_SPIRIT_SKILL_ID || isEnergySkill(rule.skillId)">
+                                <label v-else-if="isEnergySkill(rule.skillId)">
                                     提示进度
                                     <input
                                         v-model.number="rule.progressThresholdPercent"
@@ -764,6 +822,7 @@
                                     />
                                     <span>%</span>
                                 </label>
+                                <span v-if="rule.skillId === 59047">能量满 100% 且 CD 完成后提示</span>
                                 <label v-if="rule.skillId === 59047">技能 CD（秒）
                                     <input v-model.number="rule.cooldownSeconds" type="number" min="0.1" max="86400" step="0.1" @change="markSkillCooldownSettingsDirty" />
                                 </label>
@@ -824,9 +883,9 @@
                                     :disabled="rule.soundMode === 'custom' && !rule.customSoundId"
                                     @click="previewSkillCooldownSound(rule, true)"
                                 >试听</button>
-                                <label :title="rule.skillId === DORCHA_MASTERY_SKILL_ID ? '始终显示当前多尔卡数量；未勾选时仅在数量不足时显示' : '勾选后，冷却期间灰色显示并显示倒计时；完成后恢复彩色'">
+                                <label :title="hasFullEnergyMode(rule.skillId) ? '仅控制就绪前的能量槽，满能量提醒按所选方式显示' : rule.skillId === DORCHA_MASTERY_SKILL_ID ? '始终显示当前多尔卡数量；未勾选时仅在数量不足时显示' : '勾选后，冷却期间灰色显示并显示倒计时；完成后恢复彩色'">
                                     <input v-model="rule.alwaysVisible" type="checkbox" @change="markSkillCooldownSettingsDirty" />
-                                    {{ rule.skillId === DORCHA_MASTERY_SKILL_ID ? "数量一直显示" : (rule.skillId === TOAH_SPIRIT_SKILL_ID || isEnergySkill(rule.skillId)) ? "能量槽一直显示" : "技能图标一直显示" }}
+                                    {{ rule.skillId === DORCHA_MASTERY_SKILL_ID ? "数量一直显示" : hasFullEnergyMode(rule.skillId) ? "未就绪时显示能量槽" : isEnergySkill(rule.skillId) ? "能量槽一直显示" : "技能图标一直显示" }}
                                 </label>
                                 <label v-if="rule.skillId === 59047" title="只控制数字显示；未勾选时仍需能量满 100% 且 CD 完成才提示"><input v-model="rule.showEnergyPercent" type="checkbox" @change="markSkillCooldownSettingsDirty" />显示能量百分比数字</label>
                                 <button type="button" class="buff-alert-preview" @click="previewSkillCooldown(rule.skillId)">预览位置与动画</button>
@@ -1280,7 +1339,7 @@
                             <slot name="team-reminders" :active="activeTab === 'team' && teamReminderCategory === 'healer'" />
                         </div>
                         <div v-show="teamReminderCategory === 'burst'">
-                            <BurstReminderSettings :settings="burstSettings" :dirty="burstSettingsDirty" :saving="burstSettingsSaving" @change="burstSettingsDirty = true; reminderProfileSettingsDirty = true" @save="persistBurstSettings" @preview="previewBurstRule" />
+                            <BurstReminderSettings :settings="burstSettings" :dirty="burstSettingsDirty" :saving="burstSettingsSaving" @change="burstSettingsDirty = true; reminderProfileSettingsDirty = true" @save="persistBurstSettings" @preview="previewBurstRule" @preview-score="previewScoreReminder" />
                         </div>
                         <!-- Keep the controller mounted so changing pages does not release an enabled effect session. -->
                         <div v-show="teamReminderCategory === 'obs'">
@@ -1336,6 +1395,7 @@
                     :players="teamChartPlayers"
                     :actions="actorManager.skillActions"
                     :actors="teamPeakActors"
+                    :music-performances="actorManager.musicPerformances"
                     :focus-player-id="selectedPlayerId"
                     :skill-name="skillDisplayName"
                     :condition-name="conditionDisplayName"
@@ -1379,7 +1439,7 @@
 <script setup lang="ts">
 import BossSkillReminderSettings from "./BossSkillReminderSettings.vue";
 import SpeechMakerDialog from "@/components/SpeechMakerDialog.vue";
-import { createBurstPreview, type BurstPreviewPhase } from "@/burstReminderView";
+import { createBurstPreview, createScorePreview, type BurstPreviewPhase } from "@/burstReminderView";
 import ArcanaKpiPanel from "./ArcanaKpiPanel.vue";
 import ReminderHelpTooltip from "./ReminderHelpTooltip.vue";
 import ReminderOrderControls from "./ReminderOrderControls.vue";
@@ -1388,10 +1448,11 @@ import BurstReminderSettings from "./BurstReminderSettings.vue";
 import { loadBurstSettings, saveBurstSettings, normalizeBurstSettings, type BurstRule } from "@/burstReminder";
 import EffectTimerSourcePicker from "./EffectTimerSourcePicker.vue";
 import { buildArcanaKpi } from "@/arcanaKpi";
+import { personalScoreApplications, scoreHistoryNdjson, scoreDurationMs } from "@/musicPerformance";
 import { isSpiritAwakeningSkill, SPIRIT_AWAKENING_SKILL_IDS, isEnergySkill, holyEnergyState, energyReminderReady, type SkillEnergyState } from "@/skillEnergy";
 import { deadIntervals, invulnerableIntervals } from "@/battleChartHistory";
 import type { PeakActor } from "@/teamDpsPeaks";
-import { computed, inject, onMounted, onUnmounted, ref, shallowRef, toRefs, watch, type Ref } from "vue";
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, toRefs, watch, type Ref } from "vue";
 import type { DamageCollectorManager } from "@/actionCollector";
 import {
     BATTLE_RECORD_LOADED_EVENT,
@@ -1413,6 +1474,8 @@ import {
     type BossFightSession,
     type PlayerSummary,
     type SkillStat,
+    type TriggerSource,
+    hasTriggerDetails,
 } from "@/summaryCollector";
 import { getDisplayName, resourceNameVersion } from "@/store";
 import type { LiveBattleCatalog, LiveBattleTarget } from "@/liveBattles";
@@ -1460,6 +1523,7 @@ import {
     TOAH_SPIRIT_SKILL_ID,
     TOAH_SPIRIT_STAT_ID,
     applyToahSpiritProgressObservation,
+    hasFullEnergyMode,
     applySkillCooldownAdjustment,
     applySkillCooldownObservation,
     builtinSkillCooldownRuleDescription,
@@ -1539,7 +1603,7 @@ import {
     type MielOrbRuntime,
 } from "@/bossMechanicAlert";
 import { requestBossMechanicPreview, type BossMechanicPreviewOptions } from "@/bossMechanicPreview";
-import { createSkillReminderPreview, requestReminderPreview, type ReminderPreview } from "@/reminderPreview";
+import { createSkillReminderPreview, requestReminderPreview, skillPreviewDuration, type ReminderPreview } from "@/reminderPreview";
 
 const props = withDefaults(defineProps<{
     isFileLoading?: boolean;
@@ -1586,6 +1650,7 @@ type BossMechanicRuntimeState = {
 };
 type ConditionTarget = "ally" | "monster";
 type SkillRow = SkillStat & {
+    expandable: boolean;
     name: string;
     ratio: number;
     dps: number;
@@ -1875,7 +1940,6 @@ let effectTimerSavedTimer: number | undefined;
 let skillCooldownSavedTimer: number | undefined;
 let aimReminderSavedTimer: number | undefined;
 let magnumAimPreviewTimer: number | undefined;
-let toahSpiritPreviewUntilMs = 0;
 const announcedBuffSounds = new Set<string>();
 const buffStackAboveThreshold = new Map<number, boolean>();
 const buffStackMissingSince = new Map<number, number>();
@@ -1943,9 +2007,16 @@ const previewPlayer: PlayerSummary = {
         previewSkill(59060, "烈焰旋涡", 47_087_170, 5, 5, 4, 11_736_047),
         previewSkill(59061, "冰雪风暴", 22_385_594, 3, 3, 3, 11_421_533),
         previewSkill(59064, "耀斑", 19_187_891, 41, 41, 0, 3_415_024),
-        previewSkill(58009, "连击", 7_338, 7, 7, 3, 2_599, true),
-        previewSkill(58100, "轰击", 186, 1, 1, 1, 186, true),
-        previewSkill(58101, "爆闪", 2, 2, 2, 0, 1, true),
+        previewSkill(58009, "连击", 7_338, 7, 7, 3, 2_599, true, [
+            { skillId: 59040, damage: 5120, count: 4, maxDamage: 2599, minDamage: 631 },
+            { skillId: 59041, damage: 2218, count: 3, maxDamage: 985, minDamage: 423 },
+        ]),
+        previewSkill(58100, "轰击", 186, 1, 1, 1, 186, true, [
+            { skillId: 59041, damage: 186, count: 1, maxDamage: 186, minDamage: 186 },
+        ]),
+        previewSkill(58101, "爆闪", 2, 2, 2, 0, 1, true, [
+            { skillId: 59040, damage: 2, count: 2, maxDamage: 1, minDamage: 1 },
+        ]),
     ],
 };
 
@@ -1958,6 +2029,7 @@ function previewSkill(
     critHits: number,
     maxDamage: number,
     noCritRate = false,
+    triggerSources: TriggerSource[] = [],
 ): SkillStat & { previewName: string } {
     return {
         skillId,
@@ -1975,7 +2047,7 @@ function previewSkill(
         minCritDamage: null,
         maxNonCritDamage: Math.round(maxDamage * 0.7),
         minNonCritDamage: null,
-        triggerSources: [],
+        triggerSources,
     };
 }
 
@@ -2333,6 +2405,17 @@ function fmtBattleClock(timestamp: number): string {
     return [date.getHours(), date.getMinutes(), date.getSeconds()]
         .map((value) => String(value).padStart(2, "0"))
         .join(":");
+}
+
+const scoreApplications = computed(() => personalScoreApplications(
+    actorManager.value.musicPerformances, actorManager.value.localEntityId,
+).map(row => ({ ...row, durationMs: scoreDurationMs(row) })));
+
+function exportScoreHistory() {
+    const rows = scoreApplications.value;
+    if (!rows.length) return;
+    const blob = new Blob([scoreHistoryNdjson(rows)], { type: "application/x-ndjson;charset=utf-8" });
+    downloadLog(blob, `score-history-${rows[0].atMs}.ndjson`);
 }
 
 const conditionActor = computed<EntityActor | undefined>(() => {
@@ -3269,7 +3352,15 @@ async function persistBurstSettings() {
 async function previewBurstRule(raw: BurstRule, phase: BurstPreviewPhase) {
  if (raw.skillId === 58014 && phase === 'ready') return;
  const rule = normalizeBurstSettings({ ...burstSettings.value, rules: { [raw.skillId]: raw } }).rules[raw.skillId];
- const item = createBurstPreview(rule, phase);
+ return showBurstPreview(createBurstPreview(rule, phase), (phase === 'cast' || phase === 'ready') && rule[phase].soundEnabled);
+}
+
+function previewScoreReminder(lead = false) {
+ const score = normalizeBurstSettings(burstSettings.value).score;
+ return showBurstPreview(createScorePreview(score, Date.now(), lead), lead ? score.leadSound : score.soundEnabled);
+}
+
+async function showBurstPreview(item: BossMechanicOverlayItem, soundEnabled: boolean) {
  if (isStandalone.value) {
   burstPreviewBars.value = [];
   burstPreviewPopups.value = [item];
@@ -3280,7 +3371,7 @@ async function previewBurstRule(raw: BurstRule, phase: BurstPreviewPhase) {
    if (!response.ok) throw new Error(await response.text());
   } catch (error) { showNotice(`爆发预览失败：${String(error)}`, 'error'); return; }
  }
- if ((phase === 'cast' || phase === 'ready') && rule[phase].soundEnabled) void fetch('/api/buff_sound', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'skill-ready', volume: burstSettings.value.volume }) }).catch(() => undefined);
+ if (soundEnabled && burstSettings.value.volume > 0) void fetch('/api/buff_sound', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'skill-ready', volume: burstSettings.value.volume }) }).catch(() => undefined);
 }
 
 function persistEffectTimerSettings() {
@@ -3371,11 +3462,10 @@ function applyReminderProfile(profileId: string) {
     playerBuffUsesDefaults.value = snapshot.playerBuffUsesDefaults;
     skillCooldownRuntime.value = {};
     magnumAimPreview.value = null;
-    for (const id of [59047, 59085, ...SPIRIT_AWAKENING_SKILL_IDS]) { delete energyPreviews[id]; delete energyAnnounced[id]; }
+    for (const id of [TOAH_SPIRIT_SKILL_ID, 59047, 59085, ...SPIRIT_AWAKENING_SKILL_IDS]) { delete energyPreviews[id]; delete energyReadySince[id]; }
     toahSpiritProgressRuntime.value = initialToahSpiritProgressRuntime();
     dorchaQuantityRuntime.value = initialDorchaQuantityRuntime();
     dorchaPreviewUntilMs = 0;
-    toahSpiritPreviewUntilMs = 0;
     announcedSkillReadySounds.clear();
     announcedBuffSounds.clear();
     buffStackAboveThreshold.clear();
@@ -4008,6 +4098,8 @@ function addFirstSkillCooldownSearchResult() {
 
 function removeSkillCooldownRule(skillId: number) {
     delete skillCooldownSettings.value.rules[skillId];
+    delete energyReadySince[skillId];
+    delete energyPreviews[skillId];
     delete skillCooldownRuntime.value[skillId];
     for (const key of announcedSkillReadySounds) {
         if (key.startsWith(`${skillId}:`)) announcedSkillReadySounds.delete(key);
@@ -4212,15 +4304,8 @@ function refreshTrackedSkillCooldownsFromToah(atMs: number) {
 }
 
 function refreshToahSpiritProgress(atMs: number) {
-    if (toahSpiritPreviewUntilMs > atMs) return;
     const previous = toahSpiritProgressRuntime.value;
-    const rule = skillCooldownSettings.value.rules[TOAH_SPIRIT_SKILL_ID];
-    const next = applyToahSpiritProgressObservation(
-        previous,
-        localToahSpiritProgress(),
-        rule?.progressThresholdPercent ?? DEFAULT_TOAH_PROGRESS_THRESHOLD,
-        atMs,
-    );
+    const next = applyToahSpiritProgressObservation(previous, localToahSpiritProgress(), 100, atMs);
     toahSpiritProgressRuntime.value = next;
 
     if (next.generation > previous.generation) {
@@ -4483,12 +4568,14 @@ function magnumAimEffectiveRangeText() {
     return String(calculateMagnumAimTiming(skillCooldownSettings.value.aimReminder, {}).effectiveRange);
 }
 
-const energyAnnounced: Record<number, boolean> = {};
-const energyPreviews: Record<number, { until: number; state: SkillEnergyState }> = {};
+const energyReadySince: Record<number, number> = {};
+const energyPreviews: Record<number, { at: number; until: number }> = {};
 const skillPreviewSoundTimers = new Map<number, number>();
 watch(() => actorManager.value.localEntityId, () => {
     delete skillCooldownRuntime.value[59047];
-    for (const id of [59047, 59085, ...SPIRIT_AWAKENING_SKILL_IDS]) { delete energyAnnounced[id]; delete energyPreviews[id]; }
+    delete skillCooldownRuntime.value[TOAH_SPIRIT_SKILL_ID];
+    toahSpiritProgressRuntime.value = initialToahSpiritProgressRuntime();
+    for (const id of [TOAH_SPIRIT_SKILL_ID, 59047, 59085, ...SPIRIT_AWAKENING_SKILL_IDS]) { delete energyReadySince[id]; delete energyPreviews[id]; }
 });
 function previewSkillCooldown(skillId: number) {
     if (!isStandalone.value) {
@@ -4498,9 +4585,14 @@ function previewSkillCooldown(skillId: number) {
         if (oldTimer !== undefined) window.clearTimeout(oldTimer);
         skillPreviewSoundTimers.delete(skillId);
         const now = Date.now();
-        void showDesktopReminderPreview(createSkillReminderPreview(rule, skillDisplayName(skillId), skillIconUrl(skillId), now), 3600, now)
+        void showDesktopReminderPreview(createSkillReminderPreview(rule, skillDisplayName(skillId), skillIconUrl(skillId), now), skillPreviewDuration(rule), now)
             .then((shown) => {
-                if (!shown || isEnergySkill(skillId)) return;
+                if (!shown) return;
+                if (hasFullEnergyMode(skillId)) {
+                    void previewSkillCooldownSound(rule, false);
+                    return;
+                }
+                if (isEnergySkill(skillId)) return;
                 const previousTimer = skillPreviewSoundTimers.get(skillId);
                 if (previousTimer !== undefined) window.clearTimeout(previousTimer);
                 skillPreviewSoundTimers.set(skillId, window.setTimeout(() => {
@@ -4510,10 +4602,13 @@ function previewSkillCooldown(skillId: number) {
             });
         return;
     }
-    if (isEnergySkill(skillId)) {
+    if (isEnergySkill(skillId) || hasFullEnergyMode(skillId)) {
+        const rule = skillCooldownSettings.value.rules[skillId];
+        if (!rule) return;
         const now = Date.now();
-        energyPreviews[skillId] = { until: now + 3600, state: { Percent: 100, Active: true } };
+        energyPreviews[skillId] = { at: now, until: now + skillPreviewDuration(rule) };
         publishSkillCooldownOverlayState(true);
+        if (hasFullEnergyMode(skillId)) void previewSkillCooldownSound(rule, false);
         return;
     }
     const previous = skillCooldownRuntime.value[skillId];
@@ -4529,32 +4624,6 @@ function previewSkillCooldown(skillId: number) {
         publishSkillCooldownOverlayState(true);
         if (rule) void previewSkillCooldownSound(rule, false);
         showNotice("正在预览多尔卡数量不足弹框，并试听已配置的提示音。", "info");
-        return;
-    }
-    if (skillId === TOAH_SPIRIT_SKILL_ID) {
-        const generation = (previous?.generation ?? toahSpiritProgressRuntime.value.generation) + 1;
-        const threshold = Math.min(100, Math.max(1, Math.round(
-            Number(rule?.progressThresholdPercent) || DEFAULT_TOAH_PROGRESS_THRESHOLD,
-        )));
-        toahSpiritPreviewUntilMs = now + 3600;
-        toahSpiritProgressRuntime.value = {
-            observed: true,
-            progressPercent: threshold,
-            thresholdPercent: threshold,
-            thresholdReached: true,
-            fullChargeReached: threshold >= 100,
-            triggeredAtMs: now + 900,
-            generation,
-            fullChargeGeneration: toahSpiritProgressRuntime.value.fullChargeGeneration,
-        };
-        skillCooldownRuntime.value[skillId] = {
-            usedAtMs: now - 1000,
-            readyAtMs: now + 900,
-            generation,
-        };
-        publishSkillCooldownOverlayState(true);
-        if (rule) window.setTimeout(() => void previewSkillCooldownSound(rule, false), 900);
-        showNotice("将在设定坐标预览一次托亚灵能量达标提示，并同步试听已配置音效。", "info");
         return;
     }
     skillCooldownRuntime.value[skillId] = {
@@ -4604,12 +4673,9 @@ function skillCooldownRuntimeStatus(skillId: number) {
         return `当前 ${formatDorchaQuantity(value)} / 15 · 少于 ${threshold} 点时提示`;
     }
     if (skillId === TOAH_SPIRIT_SKILL_ID) {
-        const runtime = toahSpiritProgressRuntime.value;
-        if (!runtime.observed) return "等待捕捉托亚灵能量";
-        const progress = Math.round(runtime.progressPercent * 10) / 10;
-        const threshold = skillCooldownSettings.value.rules[skillId]?.progressThresholdPercent
-            ?? DEFAULT_TOAH_PROGRESS_THRESHOLD;
-        return `当前 ${progress}% · 达到 ${threshold}% 时提示`;
+        const progress = localToahSpiritProgress();
+        if (progress === undefined) return "等待捕捉托亚灵能量";
+        return `当前 ${Math.floor(progress * 10) / 10}% · 满 100% 时提示`;
     }
     const runtime = skillCooldownRuntime.value[skillId];
     if (!runtime && !actorManager.value.localEntityId) return "尚未确认本机角色；切换一次地图后再试";
@@ -4677,8 +4743,12 @@ function publishSkillCooldownOverlayState(forceDesktopPreview = false) {
     if (isStandalone.value) for (const rule of Object.values(skillCooldownSettings.value.rules)) {
         if (!isEnergySkill(rule.skillId)) continue;
         const ready = rule.enabled && energyReminderReady(rule.skillId, localSkillEnergy(rule.skillId), rule.progressThresholdPercent, skillCooldownRuntime.value[rule.skillId], atMs);
-        if (ready && !energyAnnounced[rule.skillId] && rule.soundMode !== 'none') void playSkillReadySound(rule);
-        energyAnnounced[rule.skillId] = ready;
+        if (!ready) {
+            delete energyReadySince[rule.skillId];
+        } else if (!energyReadySince[rule.skillId]) {
+            energyReadySince[rule.skillId] = atMs;
+            if (rule.soundMode !== "none") void playSkillReadySound(rule);
+        }
     }
     const activeOrbRuntime = bossMechanicRuntime.value["miel-orb"];
     if (activeOrbRuntime?.mielOrb) {
@@ -4690,15 +4760,17 @@ function publishSkillCooldownOverlayState(forceDesktopPreview = false) {
     const items = Object.values(skillCooldownSettings.value.rules)
         .filter((rule) => rule.enabled && rule.skillId !== DORCHA_MASTERY_SKILL_ID)
         .map((rule) => {
-            const preview = isEnergySkill(rule.skillId) && energyPreviews[rule.skillId]?.until > atMs ? energyPreviews[rule.skillId] : undefined;
-            const runtime = preview
-                ? { usedAtMs: preview.until - 4600, readyAtMs: preview.until - 3600, generation: preview.until }
-                : skillCooldownRuntime.value[rule.skillId] ?? { usedAtMs: 0, readyAtMs: 0, generation: 0 };
+            const preview = energyPreviews[rule.skillId];
+            if (preview?.until > atMs) {
+                return createSkillReminderPreview(rule, skillDisplayName(rule.skillId), skillIconUrl(rule.skillId), preview.at).items![0];
+            }
+            const runtime = skillCooldownRuntime.value[rule.skillId] ?? { usedAtMs: 0, readyAtMs: 0, generation: 0 };
             const item = {
                 skillId: rule.skillId,
                 name: skillDisplayName(rule.skillId),
                 iconUrl: skillIconUrl(rule.skillId),
                 alwaysVisible: rule.alwaysVisible,
+                fullEnergyMode: rule.fullEnergyMode,
                 showEnergyPercent: rule.showEnergyPercent !== false,
                 barOnly: rule.barOnly === true,
                 x: Math.min(32000, Math.max(-32000, Math.round(Number(rule.x) || 0))),
@@ -4706,18 +4778,19 @@ function publishSkillCooldownOverlayState(forceDesktopPreview = false) {
                 ...runtime,
             };
             if (isEnergySkill(rule.skillId)) {
-                const state = preview?.state ?? localSkillEnergy(rule.skillId);
+                const state = localSkillEnergy(rule.skillId);
                 return { ...item, energyGate: true, energyActive: Boolean(state?.Active),
+                    energyReadyAtMs: energyReadySince[rule.skillId],
                     energyReady: energyReminderReady(rule.skillId, state, rule.progressThresholdPercent, runtime, atMs),
                     cooldownObserved: rule.skillId !== 59047 || runtime.usedAtMs > 0,
                     progressPercent: state?.Percent ?? 0, progressObserved: Boolean(state?.Active), progressThresholdPercent: rule.progressThresholdPercent };
             }
             if (rule.skillId === TOAH_SPIRIT_SKILL_ID) {
+                const toah = toahSpiritProgressRuntime.value;
                 return {
-                    ...item,
-                    progressPercent: toahSpiritProgressRuntime.value.progressPercent,
-                    progressThresholdPercent: rule.progressThresholdPercent,
-                    progressObserved: toahSpiritProgressRuntime.value.observed,
+                    ...item, energyGate: true, energyActive: toah.observed, energyReady: toah.fullChargeReached,
+                    energyReadyAtMs: toah.triggeredAtMs, progressPercent: toah.progressPercent,
+                    progressThresholdPercent: 100, progressObserved: toah.observed,
                 };
             }
             if (isCumulativeCooldownSkill(rule.skillId)) {
@@ -5425,6 +5498,31 @@ function savePlayerBuffFavoriteIds() {
     catch { /* ignore */ }
 }
 
+const expandedSkills = ref(new Set<number>());
+watch([selectedBossId, () => reportPlayer.value?.entityId, () => reportSession.value?.startAt],
+    () => expandedSkills.value.clear());
+async function toggleSkillSources(id: number, event: MouseEvent) {
+    const open = expandedSkills.value;
+    if (open.delete(id)) return;
+    const row = event.currentTarget as HTMLElement;
+    open.add(id);
+    await nextTick();
+    // A low-damage proc often sits at the bottom of the scroll area.
+    // Reveal its details without scrolling the parent skill out of view.
+    const scroller = row.parentElement;
+    const details = row.nextElementSibling;
+    if (!scroller || !details || !open.has(id)) return;
+    const bounds = scroller.getBoundingClientRect();
+    const hidden = details.getBoundingClientRect().bottom - bounds.bottom + 4;
+    if (hidden > 0) scroller.scrollTop += Math.max(0, Math.min(hidden, row.getBoundingClientRect().top - bounds.top));
+}
+function skillSources(skill: SkillRow) {
+    const known = skill.triggerSources.map(source => ({ ...source, name: skillName(source.skillId) }));
+    return skill.unmatchedTrigger
+        ? [...known, { ...skill.unmatchedTrigger, skillId: undefined, name: "来源不明" }]
+        : known;
+}
+
 const skillRows = computed<SkillRow[]>(() => {
     resourceNameVersion.value;
     const player = reportPlayer.value;
@@ -5435,6 +5533,7 @@ const skillRows = computed<SkillRow[]>(() => {
         .filter((skill) => skill.totalDamage > 0)
         .map((skill) => ({
             ...skill,
+            expandable: hasTriggerDetails(skill.skillId),
             name: (skill as SkillStat & { previewName?: string }).previewName || skillName(skill.skillId),
             ratio: player.totalDamage > 0 ? skill.totalDamage / player.totalDamage : 0,
             dps: duration > 0 ? skill.totalDamage / duration : 0,
@@ -5535,6 +5634,15 @@ const arcanaKpiReport = computed(() => {
     });
 });
 
+function downloadLog(blob: Blob, name: string) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function saveBattleRecord() {
     if (isDesignPreview && !summary.value) {
         showNotice("本场日志已导出，包含 1 名角色。", "success");
@@ -5550,12 +5658,7 @@ function saveBattleRecord() {
             { bossName: bossLabel.value },
         );
         const blob = new Blob([JSON.stringify(record, null, 2)], { type: "application/json;charset=utf-8" });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = battleRecordFilename(record);
-        link.click();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        downloadLog(blob, battleRecordFilename(record));
         showNotice(`本场日志已导出，包含 ${record.battle.playerCount} 名角色。`, "success");
     } catch (error) {
         showNotice(`导出日志失败：${error}`, "error");
@@ -6518,6 +6621,27 @@ function ellipsize(ctx: CanvasRenderingContext2D, value: string, maxWidth: numbe
     justify-content: flex-end;
     font-weight: 700;
 }
+
+.score-history {
+    margin-top: 12px;
+    border: 1px solid var(--ui-theme-border);
+    background: var(--ui-theme-surface);
+    font-size: 12px;
+    color: var(--ui-theme-text);
+}
+.score-history header, .score-history li {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    padding: 7px 11px;
+}
+.score-history header { background: var(--ui-theme-raised); }
+.score-history .game-button { margin-left: auto; height: 24px; font-size: inherit; padding: 0 8px; }
+.score-history header span, .score-history time { color: var(--ui-theme-muted); font-size: 11px; }
+.score-history ul { max-height: 130px; overflow-y: auto; padding: 0; margin: 0; list-style: none; }
+.score-history li { border-top: 1px solid var(--ui-theme-border); font-variant-numeric: tabular-nums; }
+.score-history b { color: var(--ui-color-accent); }
 
 .condition-panel {
     margin-top: 12px;
@@ -8215,6 +8339,29 @@ function ellipsize(ctx: CanvasRenderingContext2D, value: string, maxWidth: numbe
         0 1px 0 #0b0b0b,
         1px 1px 0 #0b0b0b;
 }
+
+button.skill-row { width: 100%; cursor: pointer; }
+button.skill-row:focus-visible { outline: 2px solid var(--ui-color-accent) !important; outline-offset: -3px; }
+button.skill-row .skill-name-cell.has-sources { grid-template-columns: 36px minmax(0, 1fr) 20px; }
+.has-sources .v-icon { background: #142023ba; color: #fff; border-radius: 4px; }
+button.skill-row:hover .v-icon, button.skill-row[aria-expanded="true"] .v-icon { background: #24675b; }
+.skill-sources {
+    margin: 0 0 6px;
+    background: var(--ui-theme-surface);
+    color: var(--ui-theme-text);
+    border-left: 2px solid var(--ui-color-accent);
+    border-radius: 0 0 4px 4px;
+    font-size: 10px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+.skill-source-head { min-height: 23px; color: var(--ui-theme-muted); background: var(--ui-theme-raised); }
+.skill-source-head span:first-child { cursor: help; }
+.skill-source { min-height: 30px; border-bottom: 1px solid var(--ui-theme-border); }
+.skill-source strong { color: var(--ui-color-accent); }
+.source-skill { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: center; gap: 7px; min-width: 0; padding: 2px 4px 2px 18px; text-align: left; }
+.source-skill img { width: 22px; height: 22px; object-fit: contain; }
+.source-skill span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 
 .skill-progress-track {
     position: absolute;

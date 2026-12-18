@@ -6,8 +6,35 @@ globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (k
 const server = await createServer({ configFile: false, root: fileURLToPath(new URL('..', import.meta.url)), logLevel: 'error', server: { middlewareMode: true, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true, include: [] } });
 try {
  const { normalizeBurstSettings, loadBurstSettings, saveBurstSettings } = await server.ssrLoadModule('/src/burstReminder.ts');
- const { createBurstPreview, burstPopupDimensions, isBurstPowerEffectGroup, visibleBurstEffectActors, burstRemainingText } = await server.ssrLoadModule('/src/burstReminderView.ts');
+ const { createBurstPreview, createScorePreview, burstPopupDimensions, isBurstPowerEffectGroup, visibleBurstEffectActors, burstRemainingText } = await server.ssrLoadModule('/src/burstReminderView.ts');
  const defaults = loadBurstSettings();
+ assert.deepEqual(defaults.score, { enabled:false, soundEnabled:true, allPerformers:false, leadEnabled:true, leadSound:false, countdown:true, displaySeconds:5, x:600, y:590, scalePercent:100 });
+ const scoreSettings = normalizeBurstSettings({ enabled:true, includeSelf:false, includeTeammates:true,
+  score:{ enabled:true, soundEnabled:false, allPerformers:true, displaySeconds:65, scalePercent:80, x:-75, y:430 } });
+ assert.equal(scoreSettings.score.displaySeconds,30);
+ saveBurstSettings(scoreSettings);
+ assert.deepEqual(loadBurstSettings(),scoreSettings);
+ const card = createScorePreview(scoreSettings.score,100000);
+ assert.equal(card.skillId,10003);
+ assert.equal(card.phase,'effect');
+ assert.equal(card.hideCountdown,false);
+ assert.equal(card.scoreEstimateMs,120000);
+ const cue = createScorePreview(scoreSettings.score,100000,true);
+ assert.equal(cue.scoreEstimateMs,110000);
+ assert.equal(cue.phase,"cast");
+ assert.equal(cue.name.includes("%"),false);
+ assert.equal(createScorePreview({...scoreSettings.score, countdown:false},100000).hideCountdown,true);
+ const alternate=normalizeBurstSettings({score:{...scoreSettings.score,leadEnabled:false,leadSound:true,countdown:false}});
+ saveBurstSettings(alternate);
+ assert.deepEqual(loadBurstSettings(),alternate);
+ assert.equal(card.timingUnknown,true);
+ assert.equal(card.previewExpiresAtMs,108000);
+ assert.deepEqual([card.x,card.y,card.scalePercent],[-75,430,80]);
+ assert.deepEqual(burstPopupDimensions(card),{width:148,height:76});
+ assert.ok(card.name === '+35%' && card.actorName && card.skillName);
+ assert.equal(normalizeBurstSettings({ score:{displaySeconds:0} }).score.displaySeconds,1);
+ assert.equal(normalizeBurstSettings({enabled:true}).score.enabled,false);
+
  for (const id of [59005,58014]) for (const phase of ['cast','effect','ready','cooldown','alert']) {
   const preview=createBurstPreview(defaults.rules[id],phase,100000);
   assert.equal(preview.endsAtMs,108000); assert.equal(preview.previewExpiresAtMs,108000);

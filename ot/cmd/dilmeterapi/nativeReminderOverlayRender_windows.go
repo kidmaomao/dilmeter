@@ -457,7 +457,20 @@ func drawNativeSkillReminderItem(canvas *image.RGBA, item nativeSkillOverlayItem
 		glow = color.RGBA{R: 255, G: 142, B: 42, A: 175}
 	}
 	renderRect := rect
-	if readyElapsed >= 0 && readyElapsed < 2600 {
+	if item.EnergyGate && hasFullEnergyMode(item.SkillID) {
+		if item.EnergyReady {
+			glow = color.RGBA{R: 255, G: 206, B: 82, A: 185}
+			elapsed := nowMs - item.EnergyReadyAtMs
+			if item.EnergyReadyAtMs > 0 && elapsed >= 0 && elapsed < fullEnergyFlashMs {
+				// One pulse, including when the charge gauge was already visible.
+				phase := float64(elapsed) / float64(fullEnergyFlashMs)
+				pulse := math.Sin(math.Pi * phase)
+				renderRect = rect.Inset(-int(float64(iconSize) * .12 * pulse))
+				glow.A = uint8(185 + 70*pulse)
+				drawNativeReadyParticles(canvas, rect, phase)
+			}
+		}
+	} else if readyElapsed >= 0 && readyElapsed < 2600 {
 		phase := float64(readyElapsed) / 2600
 		scale := nativeReadyBurstScale(phase)
 		grow := int(float64(iconSize) * (scale - 1) / 2)
@@ -618,6 +631,9 @@ func drawNativeMechanicReminder(canvas *image.RGBA, item nativeBossMechanicOverl
 	if item.PassiveStyle != "" {
 		return drawNativeGreenCurtainPersistent(canvas, item, offset, dpiScale, nowMs)
 	}
+	if item.SkillID == scorePerformanceSkill && (item.Phase == "cast" || item.Phase == "effect") {
+		return drawNativeScoreReminder(canvas, item, offset, dpiScale, nowMs)
+	}
 	if burstPowerEffectGroup(item) {
 		return drawNativeBurstPowerEffect(canvas, item, offset, dpiScale, nowMs)
 	}
@@ -670,6 +686,48 @@ func drawNativeMechanicReminder(canvas *image.RGBA, item nativeBossMechanicOverl
 	}
 	value := fmt.Sprintf("%.1f", remaining)
 	return []nativeReminderText{{text: item.Name, rect: imageRectToNative(image.Rect(left+4, top+4, rect.Max.X-4, top+max(22, int(30*factor)))), color: nativeColorRef(255, 248, 225), flags: dtCenter | dtVCenter | dtSingleLine | dtNoPrefix | dtEndEllipsis, fontHeight: max(9, int(11*factor)), fontWeight: nativeFontBold}, {text: value, rect: imageRectToNative(image.Rect(left+4, top+max(20, int(26*factor)), rect.Max.X-4, rect.Max.Y-10)), color: nativeColorRef(255, 255, 255), flags: dtCenter | dtVCenter | dtSingleLine | dtNoPrefix, fontHeight: max(20, int(46*factor)), fontWeight: 900}}
+}
+
+func drawNativeScoreReminder(canvas *image.RGBA, item nativeBossMechanicOverlayItem, offset image.Point, dpiScale float64, nowMs int64) []nativeReminderText {
+	factor := dpiScale * float64(max(50, min(200, item.ScalePercent))) / 100
+	left, top := item.X+offset.X, item.Y+offset.Y
+	w, h := burstPopupDimensions(item)
+	box := func(x1, y1, x2, y2 int) image.Rectangle {
+		return image.Rect(left+int(float64(x1)*factor), top+int(float64(y1)*factor), left+int(float64(x2)*factor), top+int(float64(y2)*factor))
+	}
+	frame := box(0, 0, w, h)
+	fillNativeOverlayRect(canvas, frame, color.RGBA{R: 24, G: 31, B: 34, A: 246})
+	drawNativeOverlayBorder(canvas, frame, color.RGBA{R: 192, G: 155, B: 91, A: 255}, max(1, int(factor)))
+	drawNativeReminderIcon(canvas, box(10, 18, 50, 58), "skill-icons", uint64(item.SkillID), color.RGBA{R: 255, G: 209, B: 121, A: 255})
+	flags := uintptr(dtCenter | dtVCenter | dtSingleLine | dtNoPrefix)
+	texts := make([]nativeReminderText, 0, 2)
+	number := func(value string, top, bottom, size int, color uint32) {
+		texts = append(texts, nativeReminderText{text: value, rect: imageRectToNative(box(55, top, w-6, bottom)),
+			color: color, flags: flags, fontHeight: max(9, int(float64(size)*factor)), fontWeight: nativeFontBold})
+	}
+	if item.Phase == "effect" {
+		bottom, size := h-4, 23
+		if item.ScoreEstimateMs > 0 {
+			bottom = h / 2
+		}
+		if len(item.Name) > 5 {
+			size = 19
+		}
+		number(item.Name, 4, bottom, size, nativeColorRef(255, 209, 121))
+	}
+	if item.ScoreEstimateMs > 0 {
+		top, size := 4, 29
+		if item.Phase == "effect" {
+			top, size = h/2, 26
+		}
+		tenths := max(int64(0), item.ScoreEstimateMs-nowMs+99) / 100
+		timer := fmt.Sprintf("%d.%ds", tenths/10, tenths%10)
+		if tenths >= 100 {
+			timer = fmt.Sprintf("%ds", (tenths+9)/10)
+		}
+		number(timer, top, h-4, size, nativeColorRef(137, 222, 201))
+	}
+	return texts
 }
 
 // Keep the native fallback and WebView roster at the same size and row positions.

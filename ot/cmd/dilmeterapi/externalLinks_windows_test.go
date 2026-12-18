@@ -9,12 +9,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func TestExternalLinksUseDefaultWindowsBrowser(t *testing.T) {
+func TestExternalLinksUseRegisteredWindowsHandler(t *testing.T) {
 	original := shellExecuteExternalLink
 	t.Cleanup(func() { shellExecuteExternalLink = original })
 	for _, url := range []string{
 		"https://www.noginogi.sbs/article/20260724", "https://cn.noginogi.sbs/article/20260724",
 		"https://gear.noginogi.sbs/downloads/", "https://noginogi-downloads.netlify.app/downloads/",
+		"tencent://AddContact/?fromId=45&fromSubId=1&subcmd=all&uin=2756229989&website=",
+		"https://discord.com/oauth2/authorize?client_id=1582694170059874306&integration_type=1&scope=applications.commands",
 	} {
 		called := false
 		shellExecuteExternalLink = func(hwnd windows.Handle, verb, file, args, cwd *uint16, show int32) error {
@@ -43,6 +45,7 @@ func TestExternalLinksRejectFilesCommandsAndOtherDestinations(t *testing.T) {
 		return nil
 	}
 	for _, url := range []string{
+		"tencent://AddContact/?fromId=45&fromSubId=1&subcmd=all&uin=123456789&website=", "https://discord.com/oauth2/authorize?client_id=1582694170059874306&integration_type=1&scope=applications.commands&redirect_uri=https://example.org",
 		"", "file:///C:/Windows/System32/cmd.exe", "javascript:alert(1)", "ms-settings:defaultapps",
 		"https://www.noginogi.sbs.evil.example/article/20260724", "https://www.noginogi.sbs@evil.example/article/20260724",
 		"https://www.noginogi.sbs/article/20260724?redirect=https://example.com", "https://www.noginogi.sbs/article/20260724\x00",

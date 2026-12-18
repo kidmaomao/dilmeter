@@ -5,6 +5,7 @@ import type { BossFightSession, TimeInterval } from "./summaryCollector";
 import { holyEnergyState } from "./skillEnergy";
 import { parseConditionStack, resolveBuffExpiresAt } from "./buffAlert";
 import { estimateFighterIdle } from "./fighterEnergyBounds";
+import { battleScoreWindows } from "./scoreTiming";
 import { musicPerformanceExpiry, musicPerformanceInSession, type MusicPerformance } from "./musicPerformance";
 import { LANCE_MOUNT_SKILLS, lanceMountedAt, lanceHeatSamples } from "./lancerKpi";
 
@@ -12,7 +13,7 @@ export type KpiAimSample = { entityId: string; atMs: number; rate: number; targe
 export type KpiStatus = "measured" | "estimated" | "no-samples" | "missing-data" | "pending";
 export type ArcanaKpiRow = {
     id: string; label: string; value: number | null; unit: string;
-    status: KpiStatus; detail: string; samples?: number; upperValue?: number;
+    status: KpiStatus; detail: string; samples?: number; upperValue?: number; effectSeconds?: number;
 };
 export type ArcanaKpiReport = {
     jobName: string | null; activeSeconds: number; excludedSeconds: number;
@@ -237,6 +238,32 @@ export function buildArcanaKpi(input: ArcanaKpiInput): ArcanaKpiReport {
             ? `${detail} 当前统计区间未观察到符合归属条件的记录。` : detail,
             value === null ? (observed || !actor.conditionHistory.length ? "missing-data" : "no-samples") : "measured", samples);
     };
+    const battleScore = (): ArcanaKpiRow => {
+        const applications = battleScoreWindows(input.musicPerformances ?? [])
+            .filter(item => !item.fromRoster && item.end > session.startAt && item.start < session.endAt);
+        const casts = applications.filter(item => item.sourceId === player.id).sort((a, b) => a.start - b.start);
+        if (!casts.length && applications.some(item => !item.sourceId)) {
+            return missing("battle-score", "战场的震慑", "次", "已收到效果，但记录中缺少演奏者，无法归属到当前角色。");
+        }
+        // One application per caster and start, irrespective of recipients
+        // or renewals. Count overlapping seconds only once.
+        const starts = new Set<number>();
+        let coveredMs = 0, activeMs = 0, cursor = session.startAt;
+        for (const cast of casts) {
+            starts.add(cast.start);
+            const start = Math.max(cursor, cast.start), end = Math.min(session.endAt, cast.end);
+            if (end <= start) continue;
+            coveredMs += Math.round((end - start) * 1000);
+            activeMs += Math.round(overlap({ start, end }, windows) * 1000);
+            cursor = end;
+        }
+        const estimated = casts.some(item => item.estimated);
+        const detail = "按当前角色演奏且已确认生效的次数统计，含战前延续。刷新不重复计次，重叠时长合并。"
+            + (estimated ? "未收到消失提示时，从最后一次生效或刷新起估算 20 秒。" : "")
+            + (coveredMs - activeMs > 5 ? "其中首领可输出期间 " + (activeMs / 1000).toFixed(2) + " 秒。" : "");
+        return { ...row("battle-score", "战场的震慑", starts.size, "次", detail, estimated ? "estimated" : "measured"),
+            effectSeconds: coveredMs / 1000 };
+    };
     const musicMaximum = (id: string, label: string, ccId: number, key: string,
         transform: (value: number) => number = (value) => value) => {
         // Fallback for older callers/records. The normal path also includes
@@ -349,6 +376,7 @@ export function buildArcanaKpi(input: ArcanaKpiInput): ArcanaKpiReport {
         case "圣光颂唱者":
             rows = [maximum("sonic-protection", "音波洗礼最高保护／魔法保护减少（取整记录）", boss, 1176, "SBPD", "", "本人对当前首领同时造成的保护、魔法保护减少，合并显示。日志提供已取整的总减益值，无需再乘层数；未提供技能说明中的每层精确小数。", true),
                 maximum("sonic-curtain", "自身生命帷幕最高减伤率", player, 999, "SBBDDR", "%", "显示本人生命帷幕的伤害减免百分比；帷幕吸收量与自身追加吸收量不作为减伤率。", false, (value) => value * 100),
+                battleScore(),
                 musicMaximum("music-war", "战争序曲演奏最高值（最大伤害）", 680, "MCMBAMAX"),
                 musicMaximum("music-active-magic", "活跃进行曲演奏最高值（魔法攻击力提升）", 192, "LSMA"),
                 musicMaximum("music-active", "活跃进行曲演奏最高值（魔法吟唱速度）", 192, "MFCP"),

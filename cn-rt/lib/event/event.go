@@ -157,10 +157,24 @@ type EventCharacterConditionDisable struct {
 	CCId uint32
 }
 
-// Checkpoint-only performance evidence. It preserves an overwritten opening
-// song without resurrecting the recipient's active condition.
+// A cue is about the performer. An application or expiry is about the
+// recipient. Keep both distinct from CC-based music buffs.
 type EventMusicPerformance struct {
 	EventCharacterConditionEnable
+	Score             *ScoreEffect `json:"Score,omitempty"`
+	ScoreCue          string       `json:"ScoreCue,omitempty"`
+	ScoreRefreshForMs int64        `json:"ScoreRefreshForMs,omitempty"`
+	ScoreEndForMs     int64        `json:"ScoreEndForMs,omitempty"`
+	ScoreRecipients   []string     `json:"ScoreRecipients,omitempty"`
+}
+
+type ScoreEffect struct {
+	// The native reminder uses the name in memory only. Logs and replay
+	// snapshots deliberately omit the name from the notice.
+	Performer        string `json:"-"`
+	Name             string
+	MaxAttackPercent float64
+	MinAttackPercent float64 `json:"MinAttackPercent,omitempty"`
 }
 
 type EventFinish struct {
