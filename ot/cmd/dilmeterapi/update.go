@@ -213,7 +213,7 @@ func compareVersions(left, right string) int {
 			return -1
 		}
 	}
-	// Older clients compare three numbers only. OT fixes use the next
+	// Older clients compare three numbers only. Hotfixes use the next
 	// version with a prerelease suffix so its final build can follow.
 	prerelease := func(v string) bool {
 		core, _, _ := strings.Cut(v, "+")

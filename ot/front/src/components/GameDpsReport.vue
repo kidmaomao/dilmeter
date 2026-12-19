@@ -743,15 +743,8 @@
                                 <label v-if="rule.skillId === DORCHA_MASTERY_SKILL_ID">{{ $game("\n                                    多尔卡少于\n                                    ") }}<input v-model.number="rule.quantityThreshold" type="number" min="1" max="15" step="1" @change="markSkillCooldownSettingsDirty" />
                                     <span>{{ $game("点时弹框") }}</span>
                                 </label>
-                                <label v-else-if="hasFullEnergyMode(rule.skillId)" title="兩種模式每輪只播放一次提示音">
-                                    滿能量提醒
-                                    <select v-model="rule.fullEnergyMode" @change="markSkillCooldownSettingsDirty">
-                                        <option value="hold">持續顯示至消耗</option>
-                                        <option value="once">僅閃一次（1 秒）</option>
-                                    </select>
-                                </label>
                                 <span v-else-if="isSpiritAwakeningSkill(rule.skillId)">充能滿 100% 後提示，連續實體化觸發時保持</span>
-                                <label v-else-if="isEnergySkill(rule.skillId)">{{ $game("\n                                    提示进度\n                                    ") }}<input
+                                <label v-else-if="rule.skillId === TOAH_SPIRIT_SKILL_ID || (isEnergySkill(rule.skillId) && rule.skillId !== 59047)">{{ $game("\n                                    提示进度\n                                    ") }}<input
                                         v-model.number="rule.progressThresholdPercent"
                                         type="number"
                                         min="1"
@@ -760,6 +753,13 @@
                                         @change="markSkillCooldownSettingsDirty"
                                     />
                                     <span>%</span>
+                                </label>
+                                <label v-if="hasFullEnergyMode(rule.skillId)" title="兩種模式每輪只播放一次提示音">
+                                    提醒方式
+                                    <select v-model="rule.fullEnergyMode" @change="markSkillCooldownSettingsDirty">
+                                        <option value="hold">持續顯示至消耗</option>
+                                        <option value="once">僅閃一次（1 秒）</option>
+                                    </select>
                                 </label>
                                 <span v-if="rule.skillId === 59047">能量滿 100% 且 CD 完成後提示</span>
                                 <label v-if="rule.skillId === 59047">{{ $game("技能 CD（秒）\n                                    ") }}<input v-model.number="rule.cooldownSeconds" type="number" min="0.1" max="86400" step="0.1" @change="markSkillCooldownSettingsDirty" />
@@ -814,7 +814,7 @@
                                     :disabled="rule.soundMode === 'custom' && !rule.customSoundId"
                                     @click="previewSkillCooldownSound(rule, true)"
                                 >{{ $game("试听") }}</button>
-                                <label :title="$game(hasFullEnergyMode(rule.skillId) ? '仅控制就绪前的能量槽，满能量提醒按所选方式显示' : rule.skillId === DORCHA_MASTERY_SKILL_ID ? '始终显示当前多尔卡数量；未勾选时仅在数量不足时显示' : '勾选后，冷却期间灰色显示并显示倒计时；完成后恢复彩色')">
+                                <label :title="$game(hasFullEnergyMode(rule.skillId) ? '仅控制就绪前的能量槽，达到设定条件后按所选方式提醒' : rule.skillId === DORCHA_MASTERY_SKILL_ID ? '始终显示当前多尔卡数量；未勾选时仅在数量不足时显示' : '勾选后，冷却期间灰色显示并显示倒计时；完成后恢复彩色')">
                                     <input v-model="rule.alwaysVisible" type="checkbox" @change="markSkillCooldownSettingsDirty" />
                                     {{ $game(rule.skillId === DORCHA_MASTERY_SKILL_ID ? "数量一直显示" : hasFullEnergyMode(rule.skillId) ? "未就绪时显示能量槽" : isEnergySkill(rule.skillId) ? "能量槽一直显示" : "技能图标一直显示") }}
                                 </label>
@@ -4186,7 +4186,8 @@ function refreshTrackedSkillCooldownsFromToah(atMs: number) {
 
 function refreshToahSpiritProgress(atMs: number) {
     const previous = toahSpiritProgressRuntime.value;
-    const next = applyToahSpiritProgressObservation(previous, localToahSpiritProgress(), 100, atMs);
+    const threshold = skillCooldownSettings.value.rules[TOAH_SPIRIT_SKILL_ID]?.progressThresholdPercent;
+    const next = applyToahSpiritProgressObservation(previous, localToahSpiritProgress(), threshold, atMs);
     toahSpiritProgressRuntime.value = next;
 
     if (next.generation > previous.generation) {
@@ -4557,7 +4558,8 @@ function skillCooldownRuntimeStatus(skillId: number) {
     if (skillId === TOAH_SPIRIT_SKILL_ID) {
         const progress = localToahSpiritProgress();
         if (progress === undefined) return "等待捕捉托亚灵能量";
-        return `当前 ${Math.floor(progress * 10) / 10}% · 满 100% 时提示`;
+        const threshold = skillCooldownSettings.value.rules[skillId]?.progressThresholdPercent ?? DEFAULT_TOAH_PROGRESS_THRESHOLD;
+        return `当前 ${Math.floor(progress * 10) / 10}% · 达到 ${threshold}% 时提示`;
     }
     const runtime = skillCooldownRuntime.value[skillId];
     if (!runtime && !actorManager.value.localEntityId) return "尚未确认本机角色；切换一次地图后再试";
@@ -4670,9 +4672,10 @@ function publishSkillCooldownOverlayState(forceDesktopPreview = false) {
             if (rule.skillId === TOAH_SPIRIT_SKILL_ID) {
                 const toah = toahSpiritProgressRuntime.value;
                 return {
-                    ...item, energyGate: true, energyActive: toah.observed, energyReady: toah.fullChargeReached,
+                    ...item, energyGate: true, energyActive: toah.observed,
+                    energyReady: toah.observed && toah.progressPercent >= toah.thresholdPercent,
                     energyReadyAtMs: toah.triggeredAtMs, progressPercent: toah.progressPercent,
-                    progressThresholdPercent: 100, progressObserved: toah.observed,
+                    progressThresholdPercent: toah.thresholdPercent, progressObserved: toah.observed,
                 };
             }
             if (isCumulativeCooldownSkill(rule.skillId)) {

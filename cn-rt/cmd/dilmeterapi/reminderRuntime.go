@@ -439,10 +439,19 @@ func (runtime *nativeReminderRuntime) loop() {
 			return
 		case settings := <-runtime.settingsCh:
 			runtime.settingsMu.Lock()
+			previousToah := runtime.settings.SkillCooldowns.Rules[toahSkillID]
 			runtime.settings = normalizeNativeReminderSettings(settings)
+			nextToah := runtime.settings.SkillCooldowns.Rules[toahSkillID]
 			// Preserve the quantity and silently re-evaluate edited thresholds.
 			runtime.dorcha.Below = runtime.dorcha.Observed && runtime.dorcha.Quantity < nativeDorchaThreshold(runtime.settings.SkillCooldowns.Rules[dorchaMasterySkillID].QuantityThreshold)
 			runtime.settingsMu.Unlock()
+			if previousToah.ProgressThresholdPercent != nextToah.ProgressThresholdPercent {
+				runtime.toahThresholdReached = false
+				runtime.toahReadyAtMs = 0
+				if runtime.toahProgressObserved {
+					runtime.observeToahProgress(runtime.toahProgress, time.Now().UnixMilli())
+				}
+			}
 			runtime.preferredBossID = runtime.settings.PreferredBossID
 			prepareNativeTornadoSound(runtime.settings)
 			setNativeReminderOverlaysLocked(nativeReminderSettingsLocked(runtime.settings))
@@ -1096,15 +1105,19 @@ func (runtime *nativeReminderRuntime) observeToahProgress(progress float64, atMs
 		return
 	}
 	rule, exists := runtime.settings.SkillCooldowns.Rules[toahSkillID]
+	threshold := rule.ProgressThresholdPercent
+	if !exists {
+		threshold = 95
+	}
 	// Ignore small gauge corrections for the alert, but preserve the
 	// independent cooldown refresh on every new full-charge observation.
-	if runtime.toahProgressObserved && runtime.toahProgress-progress > 5 {
+	if runtime.toahProgressObserved && progress < threshold && (progress == 0 || runtime.toahProgress-progress > 5) {
 		runtime.toahThresholdReached = false
 	}
 	if progress < 100 {
 		runtime.toahFullChargeReached = false
 	}
-	crossedThreshold := progress >= 100 && !runtime.toahThresholdReached
+	crossedThreshold := progress >= threshold && !runtime.toahThresholdReached
 	crossedFullCharge := progress >= 100 && !runtime.toahFullChargeReached
 	runtime.toahProgressObserved = true
 	runtime.toahProgress = progress
@@ -1887,7 +1900,7 @@ func (runtime *nativeReminderRuntime) publishNativeSkillState(now time.Time) {
 			item.ProgressThresholdPercent = &threshold
 			item.ProgressObserved = &observed
 			item.Generation = runtime.toahGeneration
-			item.EnergyGate, item.EnergyActive, item.EnergyReady = true, observed, observed && progress >= 100
+			item.EnergyGate, item.EnergyActive, item.EnergyReady = true, observed, observed && progress >= threshold
 			item.EnergyReadyAtMs = runtime.toahReadyAtMs
 		}
 		if isEnergySkill(skillID) {
@@ -2465,7 +2478,7 @@ func normalizeNativeReminderSettings(settings nativeReminderSettings) nativeRemi
 			thresholdDefault = 100
 		}
 		rule.ProgressThresholdPercent = clampNativeReminderFloat(rule.ProgressThresholdPercent, 1, 100, thresholdDefault)
-		if hasFullEnergyMode(id) || packet.IsSpiritAwakeningSkill(id) {
+		if id == darkEnergySkillID || packet.IsSpiritAwakeningSkill(id) {
 			rule.ProgressThresholdPercent = 100
 		}
 		if !hasFullEnergyMode(id) {

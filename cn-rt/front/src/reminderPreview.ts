@@ -1,5 +1,5 @@
 import type { SkillCooldownOverlayMessage, SkillCooldownOverlayItem, SkillCooldownRule } from "./skillCooldown";
-import { isCumulativeCooldownSkill, hasFullEnergyMode, FULL_ENERGY_FLASH_MS } from "./skillCooldown";
+import { isCumulativeCooldownSkill, hasFullEnergyMode, FULL_ENERGY_FLASH_MS, TOAH_SPIRIT_SKILL_ID } from "./skillCooldown";
 import { isEnergySkill } from "./skillEnergy";
 import { DORCHA_MASTERY_SKILL_ID, normalizeDorchaThreshold, dorchaQuantityOverlayItem } from "./dorcha";
 
@@ -43,7 +43,8 @@ export function createSkillReminderPreview(rule: SkillCooldownRule, name: string
     };
     if (isEnergySkill(rule.skillId) || hasFullEnergyMode(rule.skillId)) {
         Object.assign(item, { readyAtMs: atMs, energyGate: true, energyActive: true, energyReady: true,
-            cooldownObserved: true, progressPercent: 100, progressObserved: true,
+            cooldownObserved: true, progressObserved: true,
+            progressPercent: rule.skillId === TOAH_SPIRIT_SKILL_ID ? rule.progressThresholdPercent : 100,
             energyReadyAtMs: atMs, fullEnergyMode: rule.fullEnergyMode,
             progressThresholdPercent: rule.progressThresholdPercent });
     } else if (isCumulativeCooldownSkill(rule.skillId)) {

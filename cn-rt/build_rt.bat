@@ -23,8 +23,11 @@ if "%WINRES_EXE%"=="go-winres" (
     )
 )
 
-set "APP_VERSION=1.6.12"
+set "APP_VERSION=1.6.13-fix.1"
+set "DISPLAY_VERSION=1.6.12fix"
 if defined DILMETER_APP_VERSION set "APP_VERSION=%DILMETER_APP_VERSION%"
+if defined DILMETER_APP_VERSION set "DISPLAY_VERSION=%DILMETER_APP_VERSION%"
+if defined DILMETER_DISPLAY_VERSION set "DISPLAY_VERSION=%DILMETER_DISPLAY_VERSION%"
 set "BUILD_VARIANT=release"
 if defined DILMETER_BUILD_VARIANT set "BUILD_VARIANT=%DILMETER_BUILD_VARIANT%"
 
@@ -40,8 +43,9 @@ echo [2/4] Running DilmeterRT tests...
 if errorlevel 1 exit /b 1
 
 set "OUTPUT_EXE=DilmeterRT-v%APP_VERSION%.exe"
+if /I "%DISPLAY_VERSION:~-3%"=="fix" set "OUTPUT_EXE=DilmeterRT-v%DISPLAY_VERSION%.exe"
 echo [3/4] Building DilmeterRT v%APP_VERSION%...
-"%GO_EXE%" build -tags dilmeter_rt -buildvcs=false -trimpath -ldflags="-H=windowsgui -s -w -X main.AppName=DilmeterRT -X main.AppVersion=%APP_VERSION% -X main.BuildVariant=%BUILD_VARIANT%" -o "%OUTPUT_EXE%" ./cmd/dilmeterapi/
+"%GO_EXE%" build -tags dilmeter_rt -buildvcs=false -trimpath -ldflags="-H=windowsgui -s -w -X main.AppName=DilmeterRT -X main.AppVersion=%APP_VERSION% -X 'main.AppDisplayVersion=%DISPLAY_VERSION%' -X main.BuildVariant=%BUILD_VARIANT%" -o "%OUTPUT_EXE%" ./cmd/dilmeterapi/
 if errorlevel 1 exit /b 1
 
 echo [4/4] Applying DilmeterRT file metadata and icon...

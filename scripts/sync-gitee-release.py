@@ -36,23 +36,25 @@ def public_download(url):
 
 
 def validate_artifacts(directory, version, notes):
-    hotfix = re.fullmatch(r"ot-v(\d+)\.(\d+)\.(\d+)fix", version)
+    hotfix = re.fullmatch(r"(?:ot-v)?(\d+)\.(\d+)\.(\d+)fix", version)
     if hotfix:
         major, minor, patch = hotfix.groups()
         base = f"{major}.{minor}.{patch}"
-        updater = f"{major}.{minor}.{int(patch)+1}-otfix.1"
+        ot_only = version.startswith("ot-v")
+        suffix = "otfix" if ot_only else "fix"
+        updater = f"{major}.{minor}.{int(patch)+1}-{suffix}.1"
     elif not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        raise RuntimeError("Expected a stable version or OT fix tag")
+        raise RuntimeError("Expected a stable version, fix version or OT fix tag")
     result = {}
     for app in ("DilmeterCN", "DilmeterRT", "DilmeterOT"):
         manifest = json.loads((directory / f"{app}.json").read_text(encoding="utf-8-sig"))
         data = (directory / f"{app}.zip").read_bytes()
         expected_version, expected_notes = version, notes
         if hotfix:
-            if app == "DilmeterOT":
+            if not ot_only or app == "DilmeterOT":
                 expected_version = updater
                 if manifest.get("displayVersion") != base + "fix":
-                    raise RuntimeError("Incorrect OT fix display version")
+                    raise RuntimeError(f"Incorrect fix display version: {app}")
             else:
                 expected_version = base
                 # An OT-only release must preserve both other manifests and ZIPs.

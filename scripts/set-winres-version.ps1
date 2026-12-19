@@ -1,11 +1,11 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidatePattern('^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$')]
+    [ValidatePattern('^\d+\.\d+\.\d+(?:fix|[-+][0-9A-Za-z.-]+)?$')]
     [string]$Version
 )
 
 $ErrorActionPreference = "Stop"
-$numericVersion = (($Version -split '[-+]', 2)[0]) + ".0"
+$numericVersion = if ($Version -match 'fix$') { $Version -replace 'fix$', '.1' } else { (($Version -split '[-+]', 2)[0]) + ".0" }
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 $targets = @(
     @{ Path = "cn-rt\cmd\dilmeterapi\winres\winres.json"; App = "DilmeterCN" },
@@ -21,7 +21,7 @@ foreach ($target in $targets) {
     $versionInfo.fixed.product_version = $numericVersion
     $strings = $versionInfo.info.'0804'
     $strings.FileVersion = $numericVersion
-    $strings.ProductVersion = $numericVersion
+    $strings.ProductVersion = if ($Version -match 'fix$') { $Version } else { $numericVersion }
     $strings.OriginalFilename = "$($target.App)-v$Version.exe"
     $json = $document | ConvertTo-Json -Depth 20
     [System.IO.File]::WriteAllText($path, $json + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))

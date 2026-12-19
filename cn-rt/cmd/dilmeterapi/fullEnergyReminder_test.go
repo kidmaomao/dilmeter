@@ -45,9 +45,13 @@ func TestFullEnergyReminderCycle(t *testing.T) {
 						t.Fatalf("id=%d mode=%s gauge=%v at=%d: item=%+v visible=%v sounds=%d", id, mode, gauge, at, item, view.Visible, len(sounds))
 					}
 				}
-				observe(95, 100000)
+				threshold := 100.0
+				if id == toahSkillID {
+					threshold = 95
+				}
+				observe(threshold-0.01, 100000)
 				check(100000, gauge, 0)
-				observe(100, 100888)
+				observe(threshold, 100888)
 				check(100888, true, 1)
 				observe(100, 101400)
 				check(101887, true, 1)
@@ -75,7 +79,7 @@ func TestFullEnergyAfterCooldownAndLegacySettings(t *testing.T) {
 	var sounds []nativeReminderSoundRequest
 	r := newNativeReminderRuntimeForTest(nativeReminderSettings{SkillCooldowns: nativeSkillCooldownSettings{Rules: rules}}, &sounds)
 	normalized := r.settings.SkillCooldowns.Rules
-	if normalized[toahSkillID].FullEnergyMode != "hold" || normalized[toahSkillID].ProgressThresholdPercent != 100 || normalized[holyEnergySkillID].FullEnergyMode != "" || normalized[holyEnergySkillID].ProgressThresholdPercent != 82 {
+	if normalized[toahSkillID].FullEnergyMode != "hold" || normalized[toahSkillID].ProgressThresholdPercent != 95 || normalized[holyEnergySkillID].FullEnergyMode != "" || normalized[holyEnergySkillID].ProgressThresholdPercent != 82 {
 		t.Fatal(normalized)
 	}
 	r.darkEnergy = event.EventSkillEnergy{Active: true, Percent: 100}
@@ -89,5 +93,37 @@ func TestFullEnergyAfterCooldownAndLegacySettings(t *testing.T) {
 	r.evaluateEnergySkills(time.UnixMilli(112000))
 	if len(sounds) != 1 || r.darkReadyAtMs != 105000 {
 		t.Fatal("must only flash at CD completion")
+	}
+}
+
+func TestToahConfiguredPercentage(t *testing.T) {
+	for _, percent := range []float64{1, 73, 100} {
+		rules := map[uint16]nativeSkillCooldownRule{
+			toahSkillID:       {Enabled: true, SkillID: toahSkillID, ProgressThresholdPercent: percent, SoundMode: "default"},
+			darkEnergySkillID: {Enabled: true, SkillID: darkEnergySkillID, ProgressThresholdPercent: 50},
+		}
+		var sounds []nativeReminderSoundRequest
+		r := newNativeReminderRuntimeForTest(nativeReminderSettings{SkillCooldowns: nativeSkillCooldownSettings{Rules: rules}}, &sounds)
+		if r.settings.SkillCooldowns.Rules[darkEnergySkillID].ProgressThresholdPercent != 100 {
+			t.Fatal("dark energy must still require a full gauge")
+		}
+		r.observeToahProgress(percent-0.01, 100000)
+		if len(sounds) != 0 {
+			t.Fatalf("early sound at %v", percent)
+		}
+		r.observeToahProgress(percent, 101000)
+		if len(sounds) != 1 || r.toahFullChargeReached != (percent == 100) {
+			t.Fatalf("wrong threshold or cooldown refresh at %v", percent)
+		}
+		r.observeToahProgress(100, 102000)
+		r.observeToahProgress(90, 103000)
+		if len(sounds) != 1 || r.toahReadyAtMs != 101000 {
+			t.Fatalf("repeated reminder at %v", percent)
+		}
+		r.observeToahProgress(0, 104000)
+		r.observeToahProgress(percent, 105000)
+		if len(sounds) != 2 || r.toahReadyAtMs != 105000 {
+			t.Fatalf("no reminder after consumption at %v", percent)
+		}
 	}
 }

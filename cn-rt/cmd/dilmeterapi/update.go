@@ -26,12 +26,13 @@ const mirrorUpdateBaseURL = "https://gear.noginogi.sbs/downloads"
 var UpdateBaseURL = ""
 
 type updateManifest struct {
-	Source  string `json:"-"`
-	Version string `json:"version"`
-	URL     string `json:"url"`
-	SHA256  string `json:"sha256"`
-	Size    int64  `json:"size,omitempty"`
-	Notes   string `json:"notes,omitempty"`
+	Source         string `json:"-"`
+	DisplayVersion string `json:"displayVersion,omitempty"`
+	Version        string `json:"version"`
+	URL            string `json:"url"`
+	SHA256         string `json:"sha256"`
+	Size           int64  `json:"size,omitempty"`
+	Notes          string `json:"notes,omitempty"`
 }
 
 type updateStatus struct {
@@ -184,7 +185,11 @@ func validateUpdateManifest(manifest updateManifest) error {
 }
 
 func toUpdateStatus(manifest updateManifest) updateStatus {
-	return updateStatus{Source: manifest.Source, CurrentVersion: AppVersion, LatestVersion: manifest.Version, Available: compareVersions(manifest.Version, AppVersion) > 0, Notes: manifest.Notes}
+	displayVersion := strings.TrimSpace(manifest.DisplayVersion)
+	if displayVersion == "" {
+		displayVersion = manifest.Version
+	}
+	return updateStatus{Source: manifest.Source, CurrentVersion: AppDisplayVersion, LatestVersion: displayVersion, Available: compareVersions(manifest.Version, AppVersion) > 0, Notes: manifest.Notes}
 }
 
 func compareVersions(left, right string) int {
@@ -207,6 +212,18 @@ func compareVersions(left, right string) int {
 		if a[index] < b[index] {
 			return -1
 		}
+	}
+	// Older clients compare three numbers only. Hotfixes use the next
+	// version with a prerelease suffix so its final build can follow.
+	prerelease := func(v string) bool {
+		core, _, _ := strings.Cut(v, "+")
+		return strings.Contains(core, "-")
+	}
+	if prerelease(left) != prerelease(right) {
+		if prerelease(left) {
+			return -1
+		}
+		return 1
 	}
 	return 0
 }

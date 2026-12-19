@@ -2,13 +2,16 @@ $ErrorActionPreference = "Stop"
 
 $projectRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 $workspaceRoot = [System.IO.Path]::GetFullPath((Join-Path $projectRoot ".."))
-$version = if ($env:DILMETER_APP_VERSION) { $env:DILMETER_APP_VERSION.Trim() } else { "1.6.12" }
+$version = if ($env:DILMETER_APP_VERSION) { $env:DILMETER_APP_VERSION.Trim() } else { "1.6.13-fix.1" }
+$displayVersion = if ($env:DILMETER_DISPLAY_VERSION) { $env:DILMETER_DISPLAY_VERSION.Trim() } elseif ($env:DILMETER_APP_VERSION) { $version } else { "1.6.12fix" }
 if ($version -notmatch '^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$') {
     throw "Invalid DILMETER_APP_VERSION: $version"
 }
-$releaseDir = if ($env:DILMETER_RELEASE_DIR) { [System.IO.Path]::GetFullPath($env:DILMETER_RELEASE_DIR) } else { [System.IO.Path]::GetFullPath((Join-Path $workspaceRoot "artifacts\release-v$version")) }
-$cnExe = "DilmeterCN-v$version.exe"
-$rtExe = "DilmeterRT-v$version.exe"
+$fileVersion = if ($displayVersion -match '^\d+\.\d+\.\d+fix$') { $displayVersion } else { $version }
+$folderVersion = if ($version -match '-otfix\.') { $version } else { $fileVersion }
+$releaseDir = if ($env:DILMETER_RELEASE_DIR) { [System.IO.Path]::GetFullPath($env:DILMETER_RELEASE_DIR) } else { [System.IO.Path]::GetFullPath((Join-Path $workspaceRoot "artifacts\release-v$folderVersion")) }
+$cnExe = "DilmeterCN-v$fileVersion.exe"
+$rtExe = "DilmeterRT-v$fileVersion.exe"
 if (-not $releaseDir.StartsWith($workspaceRoot + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "Release directory is outside the workspace."
 }
@@ -62,7 +65,7 @@ Copy-Item -LiteralPath (Join-Path $projectRoot $cnExe) -Destination $cnStage -Fo
 Copy-Item -LiteralPath $cnGuide.FullName -Destination (Join-Path $cnStage $cnGuide.Name) -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot "release-notes-current.txt") -Destination (Join-Path $cnStage "release-notes.txt") -Force
 & (Join-Path $PSScriptRoot "create_release_zip.ps1") -SourceDirectory $cnStage -ZipPath (Join-Path $releaseDir "DilmeterCN.zip")
-& (Join-Path $PSScriptRoot "make_update_manifest.ps1") -AppName "DilmeterCN" -Version $version -ZipPath (Join-Path $releaseDir "DilmeterCN.zip") -NotesPath (Join-Path $projectRoot "release-notes-current.txt")
+& (Join-Path $PSScriptRoot "make_update_manifest.ps1") -AppName "DilmeterCN" -Version $version -DisplayVersion $displayVersion -ZipPath (Join-Path $releaseDir "DilmeterCN.zip") -NotesPath (Join-Path $projectRoot "release-notes-current.txt")
 
 Copy-Item -LiteralPath (Join-Path $projectRoot $rtExe) -Destination $rtStage -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot "third_party\windivert\WinDivert-2.2.2-A\x64\WinDivert.dll") -Destination $rtStage -Force
@@ -71,6 +74,6 @@ Copy-Item -LiteralPath (Join-Path $projectRoot "third_party\windivert\WinDivert-
 Copy-Item -LiteralPath $rtGuide.FullName -Destination (Join-Path $rtStage $cnGuide.Name) -Force
 Copy-Item -LiteralPath (Join-Path $projectRoot "release-notes-current.txt") -Destination (Join-Path $rtStage "release-notes.txt") -Force
 & (Join-Path $PSScriptRoot "create_release_zip.ps1") -SourceDirectory $rtStage -ZipPath (Join-Path $releaseDir "DilmeterRT.zip")
-& (Join-Path $PSScriptRoot "make_update_manifest.ps1") -AppName "DilmeterRT" -Version $version -ZipPath (Join-Path $releaseDir "DilmeterRT.zip") -NotesPath (Join-Path $projectRoot "release-notes-current.txt")
+& (Join-Path $PSScriptRoot "make_update_manifest.ps1") -AppName "DilmeterRT" -Version $version -DisplayVersion $displayVersion -ZipPath (Join-Path $releaseDir "DilmeterRT.zip") -NotesPath (Join-Path $projectRoot "release-notes-current.txt")
 
 Write-Host "Created DilmeterCN.zip, DilmeterRT.zip, and update manifests in $releaseDir"

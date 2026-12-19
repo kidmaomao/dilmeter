@@ -37,7 +37,8 @@ var logger = util.NewLogger("dilmeterapi")
 var packetLogFilename = ""
 var BuildVariant = "release"
 var AppName = "DilmeterCN"
-var AppVersion = "1.6.12"
+var AppVersion = "1.6.13-fix.1"
+var AppDisplayVersion = "1.6.12fix"
 var resourcePackSessionVersion = time.Now().Unix()
 
 func main() {
@@ -196,10 +197,11 @@ func startWebsocketServer(ctx context.Context, cfg config, pub *eventPublisher, 
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(map[string]string{
-			"name":         AppName,
-			"version":      AppVersion,
-			"buildVariant": BuildVariant,
-			"buildTime":    BuildTime,
+			"name":          AppName,
+			"version":       AppDisplayVersion,
+			"updateVersion": AppVersion,
+			"buildVariant":  BuildVariant,
+			"buildTime":     BuildTime,
 		})
 	})
 	mux.HandleFunc("/api/activate", handleAppActivate)

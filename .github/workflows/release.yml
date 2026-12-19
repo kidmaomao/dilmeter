@@ -37,10 +37,17 @@ jobs:
       - name: Resolve version
         id: version
         shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
         run: |
-          $version = "${{ inputs.version }}".Trim()
-          if (-not $version) { $version = "${{ github.ref_name }}" -replace '^v', '' }
-          if ($version -notmatch '^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$') { throw "Invalid version: $version" }
+          $version = "$env:RELEASE_VERSION".Trim()
+          if (-not $version) { $version = $env:GITHUB_REF_NAME -replace '^v', '' }
+          $updater = $version
+          if ($version -cmatch '^(\d+\.\d+)\.(\d+)fix$') {
+            # Pre-fix clients compare only three numeric components.
+            $updater = "$($Matches[1]).$([int]$Matches[2] + 1)-fix.1"
+          } elseif ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid version: $version" }
+          "updater=$updater" >> $env:GITHUB_OUTPUT
           "value=$version" >> $env:GITHUB_OUTPUT
 
       - name: Install build tools
@@ -60,7 +67,8 @@ jobs:
       - name: Build CN and RT
         shell: pwsh
         env:
-          DILMETER_APP_VERSION: ${{ steps.version.outputs.value }}
+          DILMETER_APP_VERSION: ${{ steps.version.outputs.updater }}
+          DILMETER_DISPLAY_VERSION: ${{ steps.version.outputs.value }}
         run: |
           cmd /c cn-rt\build.bat
           cmd /c cn-rt\build_backend.bat
@@ -74,7 +82,7 @@ jobs:
             try {
               npx vue-tsc --noEmit
               if ($LASTEXITCODE -ne 0) { throw "Type check failed: $frontend" }
-              foreach ($check in @('verify:boss-skill-reminders', 'verify:boss-mechanic-alert', 'verify:reminder-profiles', 'verify:reminder-preview', 'verify:native-skill-overlay-push', 'verify:ui-color-theme', 'verify:brontas-guide', 'verify:arcana-kpi', 'verify:lancer-kpi', 'verify:aim-kpi-sampling', 'verify:burst-reminders', 'verify:healer-templates', 'verify:battle-record', 'verify:v152', 'verify:external-links', 'verify:native-ready', 'verify:effect-timer', 'verify:spirit-awakening', 'verify:monitor-extensions', 'verify:frenzy-kpi')) {
+              foreach ($check in @('verify:skill-cooldown', 'verify:skill-sources', 'verify:boss-skill-reminders', 'verify:boss-mechanic-alert', 'verify:reminder-profiles', 'verify:reminder-preview', 'verify:native-skill-overlay-push', 'verify:ui-color-theme', 'verify:brontas-guide', 'verify:arcana-kpi', 'verify:lancer-kpi', 'verify:aim-kpi-sampling', 'verify:burst-reminders', 'verify:healer-templates', 'verify:battle-record', 'verify:v152', 'verify:external-links', 'verify:native-ready', 'verify:effect-timer', 'verify:spirit-awakening', 'verify:monitor-extensions', 'verify:frenzy-kpi')) {
                 npm run $check
                 if ($LASTEXITCODE -ne 0) { throw "Check failed: $frontend $check" }
               }
@@ -90,7 +98,8 @@ jobs:
       - name: Build OT
         shell: pwsh
         env:
-          DILMETER_APP_VERSION: ${{ steps.version.outputs.value }}
+          DILMETER_APP_VERSION: ${{ steps.version.outputs.updater }}
+          DILMETER_DISPLAY_VERSION: ${{ steps.version.outputs.value }}
         run: |
           cmd /c ot\build.bat
           cmd /c ot\build_backend.bat
@@ -98,7 +107,8 @@ jobs:
       - name: Package release
         shell: pwsh
         env:
-          DILMETER_APP_VERSION: ${{ steps.version.outputs.value }}
+          DILMETER_APP_VERSION: ${{ steps.version.outputs.updater }}
+          DILMETER_DISPLAY_VERSION: ${{ steps.version.outputs.value }}
         run: |
           cmd /c cn-rt\package_release.bat
           cmd /c ot\package_release.bat
@@ -145,7 +155,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Release asset upload failed' }
             gh release edit $tag --title "Dilmeter $tag" --notes-file "cn-rt/release-notes-current.txt"
           } else {
-            gh release create $tag @($assets.FullName) --target "${{ github.sha }}" --title "Dilmeter $tag" --notes-file "cn-rt/release-notes-current.txt"
+            gh release create $tag @($assets.FullName) --latest --target "${{ github.sha }}" --title "Dilmeter $tag" --notes-file "cn-rt/release-notes-current.txt"
           }
 
 

@@ -476,7 +476,7 @@ assert.equal(energyReloaded.rules[59047].alwaysVisible, energySettings.rules[590
 
 for (const skillId of [27012, 59047]) {
     const rule = makeSkillCooldownRule(skillId);
-    assert.equal(rule.progressThresholdPercent, 100);
+    assert.equal(rule.progressThresholdPercent, skillId === 27012 ? 95 : 100);
     assert.equal(rule.fullEnergyMode, "hold");
     const full = { skillId, energyReady: true, alwaysVisible: false, energyReadyAtMs: 1_000 };
     assert.equal(showEnergyReminder(full, 60_000), true);
@@ -496,11 +496,26 @@ assert.equal(almostFull.generation, 0);
 const full = applyToahSpiritProgressObservation(almostFull, 100, 100, 1_600);
 assert.equal(full.triggeredAtMs, 1_600);
 assert.equal(applyToahSpiritProgressObservation(full, 100, 100, 4_000).triggeredAtMs, 1_600);
-energySettings.rules[27012] = { ...makeSkillCooldownRule(27012), progressThresholdPercent: 95, fullEnergyMode: "once" };
+energySettings.rules[27012] = { ...makeSkillCooldownRule(27012), progressThresholdPercent: 73, fullEnergyMode: "once" };
 saveSkillCooldownSettings(energySettings);
 const restored = loadSkillCooldownSettings().rules;
 assert.equal(restored[27012].fullEnergyMode, "once");
-assert.equal(restored[27012].progressThresholdPercent, 100);
+assert.equal(restored[27012].progressThresholdPercent, 73);
+const early = applyToahSpiritProgressObservation(undefined, 73, restored[27012].progressThresholdPercent, 1_000);
+assert.equal(early.generation, 1);
+assert.equal(early.fullChargeGeneration, 0);
+const charged = applyToahSpiritProgressObservation(early, 100, 73, 2_000);
+assert.equal(charged.generation, 1);
+assert.equal(charged.fullChargeGeneration, 1);
+assert.equal(applyToahSpiritProgressObservation(charged, 90, 73, 3_000).generation, 1);
+const low = applyToahSpiritProgressObservation(undefined, 1, 1, 4_000);
+const empty = applyToahSpiritProgressObservation(low, 0, 1, 5_000);
+assert.equal(applyToahSpiritProgressObservation(empty, 1, 1, 6_000).generation, 2);
+for (const threshold of [1, 100]) {
+    energySettings.rules[27012].progressThresholdPercent = threshold;
+    saveSkillCooldownSettings(energySettings);
+    assert.equal(loadSkillCooldownSettings().rules[27012].progressThresholdPercent, threshold);
+}
 assert.equal(restored[59047].fullEnergyMode, "hold");
 assert.equal(makeSkillCooldownRule(59085).fullEnergyMode, undefined);
 console.log("Full energy reminders verified, including per-skill settings and one-second expiry.");

@@ -19,7 +19,7 @@ try {
         if (id === 27000) assert.equal(item.persistent, true);
         if ([27012, 59047].includes(id)) {
             assert.equal(item.energyReady, true);
-            assert.equal(item.progressPercent, 100);
+            assert.equal(item.progressPercent, id === 27012 ? 95 : 100);
             assert.equal(item.energyReadyAtMs, 100000);
             const once = createSkillReminderPreview({ ...rule, fullEnergyMode: "once" }, "test", "icon.png", 100000).items[0];
             assert.equal(once.previewExpiresAtMs, 101000);

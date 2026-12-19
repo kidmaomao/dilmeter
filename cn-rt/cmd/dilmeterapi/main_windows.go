@@ -119,7 +119,7 @@ func main2(ctx context.Context) {
 	// timers and custom sounds may be requested only after their alert window.
 	ensureBackgroundWebViewTimers()
 
-	windowTitle := fmt.Sprintf("%s v%s", AppName, AppVersion)
+	windowTitle := fmt.Sprintf("%s v%s", AppName, AppDisplayVersion)
 	if diagnosticMode {
 		windowTitle += "-diagnostic"
 	} else if !strings.EqualFold(BuildVariant, "release") {
