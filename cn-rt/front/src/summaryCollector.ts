@@ -504,65 +504,69 @@ function findPrimaryDuringLeaf(filter: ConditionFilter): {
 
 // ===== 技能序列建構 =====
 
-/**
- * 被動技能相對於觸發技能單次命中傷害的預期比例範圍
- * 閃焰：40~52%，爆破：45~58.5%，連續攻擊：200~230%（單一 packet）
- */
-const PASSIVE_DAMAGE_RATIO_RANGES = new Map<number, [number, number]>([
-    [58101, [0.40, 0.52]],   // 閃焰
-    [58100, [0.45, 0.585]],  // 爆破
-    [58009, [2.00, 2.30]],   // 連續攻擊（單次 packet）
+// Observed single-hit factors and delay peaks. Timing only disambiguates
+// matching damage. A nearby DoT tick by itself isn't evidence of a trigger.
+const PASSIVE_TRIGGERS = new Map<number, { base: number; boosts: number[]; delayMs: number }>([
+    [58101, { base: 0.40, boosts: [1, 1.2, 1.3], delayMs: 800 }],  // 爆閃
+    [58100, { base: 0.45, boosts: [1, 1.2, 1.3], delayMs: 1300 }], // 轟擊
+    [58009, { base: 2, boosts: [1, 1.15], delayMs: 1250 }],        // 連續攻擊
 ]);
-
-/**
- * 有比例範圍定義的被動技能使用較長的追溯視窗（秒）
- * 比例驗證本身可防止誤判，因此可安全延長以涵蓋觸發間隔較大的情況
- */
-const TRIGGER_WINDOW_RATIO = 3.0;
+const TRIGGER_WINDOW_MS = 3000;
+const TRIGGER_DELAY_TOLERANCE_MS = 200;
 
 export function hasTriggerDetails(skillId: number): boolean {
-    return PASSIVE_DAMAGE_RATIO_RANGES.has(skillId);
+    return PASSIVE_TRIGGERS.has(skillId);
 }
 
-/**
- * 不須顯示觸發來源的被動技能（反彈傷害等，來源非主動技能）
- * 58104=籠罩（反彈）
- */
-const NO_TRIGGER_SOURCE_IDS = new Set([58104]);
+// The server truncates after applying the bonus to the per-hit base damage.
+// Both the intermediate damage and the integer sent to the UI pass through
+// float32. A straight ratio comparison loses fractional and large hits.
+function matchesPassiveHit(damage: number, result: number, base: number, boosts: number[]): boolean {
+    const unboosted = Math.fround(Math.fround(damage) * Math.fround(base));
+    for (const boost of boosts) {
+        if (Math.trunc(Math.fround(unboosted * Math.fround(boost))) === result) return true;
+    }
+    return false;
+}
 
-/**
- * 在排序後的傷害序列中，往前找索引 i 的被動技能命中的觸發來源
- * 優先選擇傷害比例在預期範圍內的主動技能；若無符合者，退回時間最近的主動技能
- * 有比例範圍的技能使用較長視窗（TRIGGER_WINDOW_RATIO）
- */
 function findTriggerSource(sorted: EntityDamage[], i: number): EntityDamage | undefined {
     const d = sorted[i];
-    if (NO_TRIGGER_SOURCE_IDS.has(d.SkillId)) return undefined;
-    const ratioRange = PASSIVE_DAMAGE_RATIO_RANGES.get(d.SkillId);
-    const window = ratioRange ? TRIGGER_WINDOW_RATIO : TRIGGER_WINDOW;
-    let fallback: EntityDamage | undefined;
+    const rule = PASSIVE_TRIGGERS.get(d.SkillId);
+    if (!rule || d.FromHealthDelta || !(d.Damage > 0)) return undefined;
+    const result = Math.fround(d.Damage);
+    let best: EntityDamage | undefined;
+    let bestRank = 0;
+    let ambiguous = false;
+    let legacyRatio: EntityDamage | undefined;
+    let legacyNearest: EntityDamage | undefined;
 
     for (let j = i - 1; j >= 0; j--) {
         const prev = sorted[j];
-        if (d.At - prev.At > Math.ceil(window)) break;
+        if ((d.At - prev.At) * 1000 > TRIGGER_WINDOW_MS) break;
         if (d.Id !== prev.Id || d.TargetId !== prev.TargetId || (d.PetId || "") !== (prev.PetId || "")) continue;
-        if (!prev.SkillId || prev.FromHealthDelta || NO_CRIT_SKILL_IDS.has(prev.SkillId)) continue;
-        // Keep packet order for same-second legacy logs. New logs allow a
-        // precise delay check even for multiple hits in the same second.
-        const elapsed = d.AtMs && prev.AtMs ? (d.AtMs - prev.AtMs) / 1000 : d.At - prev.At;
-        if (elapsed < 0 || elapsed > window) continue;
+        if (!prev.SkillId || prev.FromHealthDelta || !(prev.Damage > 0) || NO_CRIT_SKILL_IDS.has(prev.SkillId)) continue;
+        const timed = d.AtMs && prev.AtMs;
+        const elapsed = timed ? d.AtMs! - prev.AtMs! : (d.At - prev.At) * 1000;
+        if (elapsed < 0 || elapsed > TRIGGER_WINDOW_MS) continue;
 
-        if (ratioRange) {
-            const ratio = prev.Damage > 0 ? d.Damage / prev.Damage : -1;
-            if (ratio >= ratioRange[0] && ratio <= ratioRange[1]) {
-                return prev;            // 比例完全符合，優先採用
+        if (matchesPassiveHit(prev.Damage, result, rule.base, rule.boosts)) {
+            const rank = timed && Math.abs(elapsed - rule.delayMs) <= TRIGGER_DELAY_TOLERANCE_MS ? 2 : 1;
+            if (rank > bestRank) {
+                best = prev;
+                bestRank = rank;
+                ambiguous = false;
+            } else if (rank === bestRank && best?.SkillId !== prev.SkillId) {
+                ambiguous = true;
             }
-            if (!fallback && elapsed <= TRIGGER_WINDOW) fallback = prev;  // 備選：時間最近的主動技能
-        } else {
-            return prev;               // 無比例限制，直接取最近的
+        } else if (d.IsDelayed == null) {
+            // Preserve the old estimate only for legacy records without a
+            // delayed-packet flag. Never force a source on a modern hit.
+            const ratio = d.Damage / prev.Damage;
+            if (ratio >= rule.base && ratio <= rule.base * rule.boosts[rule.boosts.length - 1]) legacyRatio ??= prev;
+            if (elapsed <= TRIGGER_WINDOW * 1000) legacyNearest ??= prev;
         }
     }
-    return fallback;
+    return ambiguous ? undefined : best ?? legacyRatio ?? legacyNearest;
 }
 
 /**

@@ -7,6 +7,8 @@
             '--overlay-opacity': String(overlayAppearance.opacity / 100),
         }"
     >
+        <TimelineVisual v-if="visibleTimeline" class="timeline-position" :frame="visibleTimeline" :now="nowMs"
+            :style="timelinePosition" />
         <section v-if="visibleTargetHealth" class="target-health-overlay-list" aria-label="选中目标机制血量">
             <div
                 class="target-health-overlay-item"
@@ -182,6 +184,8 @@
 <script setup lang="ts">
 import { isSpiritAwakeningSkill } from "@/skillEnergy";
 import { burstPopupDimensions } from "@/burstReminderView";
+import TimelineVisual from "./TimelineVisual.vue";
+import { timelineSize, type TimelineFrame } from "@/timelineReminder";
 import BurstReminderPopup from "./BurstReminderPopup.vue";
 import BrontasGuideOverlay from "./BrontasGuideOverlay.vue";
 import PerlonMechanicCard from "./PerlonMechanicCard.vue";
@@ -231,6 +235,7 @@ const overlayAppearance = reactive({
 const items = ref<SkillCooldownOverlayItem[]>([]);
 const mechanics = ref<BossMechanicOverlayItem[]>([]);
 const stackAlerts = ref<BuffStackAlertOverlayItem[]>([]);
+const timeline = ref<TimelineFrame>();
 const aimReminder = ref<AimReminderOverlayItem>();
 const targetHealth = ref<TargetHealthBarOverlayItem>();
 const effectTimers = ref<EffectTimerOverlayItem[]>([]);
@@ -253,8 +258,14 @@ let stopNativeStatePush: (() => void) | undefined;
 let nativeStateKey = "";
 let nativeStateSequence = 0;
 
-const visibleItems = computed(() => items.value.filter((item) => {
+function overlayItemEnabled(item: { previewExpiresAtMs?: number }, independent = false) {
     if (item.previewExpiresAtMs) return item.previewExpiresAtMs > nowMs.value;
+    return independent || overlayAppearance.enabled;
+}
+
+const visibleItems = computed(() => items.value.filter((item) => {
+    if (!overlayItemEnabled(item)) return false;
+    if (item.previewExpiresAtMs) return true;
     if (item.barOnly) return false;
     if (item.energyGate) return showEnergyReminder(item, nowMs.value);
     if (isProgressItem(item)) return shouldShowToahSpiritProgressOverlay(item);
@@ -263,12 +274,17 @@ const visibleItems = computed(() => items.value.filter((item) => {
     const elapsed = nowMs.value - item.readyAtMs;
     return elapsed >= 0 && elapsed < READY_ANIMATION_MS;
 }));
-const visibleAimReminder = computed(() => aimReminder.value && (!aimReminder.value.previewExpiresAtMs || aimReminder.value.previewExpiresAtMs > nowMs.value) && (aimReminder.value?.active || aimReminder.value?.alwaysVisible)
+const visibleTimeline = computed(() => timeline.value && (timeline.value.slots?.length ||
+    timeline.value.buffs?.length || timeline.value.held?.length || timeline.value.reserves?.length) && overlayItemEnabled(timeline.value)
+    ? timeline.value : undefined);
+const visibleAimReminder = computed(() => aimReminder.value && overlayItemEnabled(aimReminder.value) && (aimReminder.value?.active || aimReminder.value?.alwaysVisible)
     ? aimReminder.value
     : undefined);
-const visibleMechanics = computed(() => mechanics.value.filter((item) => item.endsAtMs > nowMs.value));
-const visibleStackAlerts = computed(() => stackAlerts.value.filter((item) => (!item.previewExpiresAtMs || item.previewExpiresAtMs > nowMs.value) && (item.persistent || item.endsAtMs > nowMs.value)));
-const visibleEffectTimers = computed(() => effectTimers.value.filter((item) => (!item.previewExpiresAtMs || item.previewExpiresAtMs > nowMs.value) && item.enabled && (item.alwaysVisible || item.endsAtMs > nowMs.value)));
+// The orb has its own countdown switch and shares only the window with player skills.
+const visibleMechanics = computed(() => mechanics.value.filter((item) =>
+    item.endsAtMs > nowMs.value && overlayItemEnabled(item, item.key === "miel-orb")));
+const visibleStackAlerts = computed(() => stackAlerts.value.filter((item) => overlayItemEnabled(item) && (item.persistent || item.endsAtMs > nowMs.value)));
+const visibleEffectTimers = computed(() => effectTimers.value.filter((item) => overlayItemEnabled(item) && item.enabled && (item.alwaysVisible || item.endsAtMs > nowMs.value)));
 const visibleTargetHealth = computed(() => {
     const target = targetHealth.value;
     if (!target || !Number.isFinite(target.currentHealth) || !Number.isFinite(target.maximumHealth) || target.maximumHealth <= 0) {
@@ -293,15 +309,30 @@ const effectiveScalePercent = computed(() => resolveOverlayDpiPercent(
 ));
 
 const effectiveScale = computed(() => effectiveScalePercent.value / 100);
+const timelineBox = computed(() => {
+    const item = visibleTimeline.value;
+    if (!item) return undefined;
+    const size = timelineSize(item, nowMs.value);
+    const scale = effectiveScale.value;
+    const x = item.x + Math.round((size.x - item.x) * scale);
+    const y = item.y + Math.round((size.y - item.y) * scale);
+    return { x, y, right: x + size.width * scale, bottom: y + size.height * scale };
+});
+const overlayActive = computed(() => Boolean(
+    visibleTimeline.value ||
+    visibleAimReminder.value || visibleTargetHealth.value || visibleEffectTimers.value.length ||
+    visibleItems.value.length || visibleMechanics.value.length || visibleStackAlerts.value.length,
+));
 const layoutBounds = computed(() => {
     const scale = effectiveScale.value;
-    if (!visibleAimReminder.value && !visibleTargetHealth.value && !visibleEffectTimers.value.length && !visibleItems.value.length && !visibleMechanics.value.length && !visibleStackAlerts.value.length) {
+    if (!overlayActive.value) {
         const minimumSize = Math.ceil(120 * scale);
         return { x: 0, y: 0, width: minimumSize, height: minimumSize };
     }
     const iconSize = settings.iconSize;
     const scaledMargin = PARTICLE_MARGIN * scale;
     const scaledIconSize = iconSize * scale;
+    const rail = timelineBox.value;
     const skillMinX = visibleItems.value.map((item) => item.x);
     const skillMinY = visibleItems.value.map((item) => item.y);
     const skillMaxX = visibleItems.value.map((item) => item.x + scaledIconSize);
@@ -328,15 +359,27 @@ const layoutBounds = computed(() => {
     const effectMinY = visibleEffectTimers.value.map((item) => item.y);
     const effectMaxX = visibleEffectTimers.value.map((item) => item.x + effectTimerWidth(item) * effectTimerScale(item) * scale);
     const effectMaxY = visibleEffectTimers.value.map((item) => item.y + effectTimerHeight(item) * effectTimerScale(item) * scale);
-    const minX = Math.floor(Math.min(...skillMinX, ...mechanicMinX, ...stackMinX, ...aimMinX, ...healthMinX, ...effectMinX) - scaledMargin);
-    const minY = Math.floor(Math.min(...skillMinY, ...mechanicMinY, ...stackMinY, ...aimMinY, ...healthMinY, ...effectMinY) - scaledMargin);
-    const maxX = Math.ceil(Math.max(...skillMaxX, ...mechanicMaxX, ...stackMaxX, ...aimMaxX, ...healthMaxX, ...effectMaxX) + scaledMargin);
-    const maxY = Math.ceil(Math.max(...skillMaxY, ...mechanicMaxY, ...stackMaxY, ...aimMaxY, ...healthMaxY, ...effectMaxY) + scaledMargin);
+    const minX = Math.floor(Math.min(...skillMinX, ...mechanicMinX, ...stackMinX, ...aimMinX, ...healthMinX, ...effectMinX, rail?.x ?? Infinity) - scaledMargin);
+    const minY = Math.floor(Math.min(...skillMinY, ...mechanicMinY, ...stackMinY, ...aimMinY, ...healthMinY, ...effectMinY, rail?.y ?? Infinity) - scaledMargin);
+    const maxX = Math.ceil(Math.max(...skillMaxX, ...mechanicMaxX, ...stackMaxX, ...aimMaxX, ...healthMaxX, ...effectMaxX, rail?.right ?? -Infinity) + scaledMargin);
+    const maxY = Math.ceil(Math.max(...skillMaxY, ...mechanicMaxY, ...stackMaxY, ...aimMaxY, ...healthMaxY, ...effectMaxY, rail?.bottom ?? -Infinity) + scaledMargin);
     return {
         x: minX,
         y: minY,
         width: Math.max(Math.ceil(120 * scale), maxX - minX),
         height: Math.max(Math.ceil(120 * scale), maxY - minY),
+    };
+});
+
+const timelinePosition = computed(() => {
+    const box = timelineBox.value;
+    if (!box) return {};
+    // WebView already applies display scaling. Compensate only for the difference.
+    const ratio = observedDevicePixelRatio.value || 1;
+    return {
+        left: (box.x - layoutBounds.value.x) / ratio + "px",
+        top: (box.y - layoutBounds.value.y) / ratio + "px",
+        transform: "scale(" + effectiveScale.value / ratio + ")",
     };
 });
 
@@ -443,6 +486,8 @@ function mechanicPositionStyle(item: BossMechanicOverlayItem) {
         height: `${dimensions.height * sizeScale}px`,
         "--boss-mechanic-scale": String(sizeScale),
         "--boss-mechanic-warning-scale": String(sizeScale * 1.045),
+        // A hidden WebView can receive the live timer before it advances CSS animations.
+        "--boss-mechanic-entry-opacity": item.key === "miel-orb" && !item.previewExpiresAtMs ? "1" : undefined,
     };
 }
 
@@ -595,6 +640,7 @@ function applyMessage(message: SkillCooldownOverlayMessage) {
     if (overlayDisposed || !acceptOverlayMessage(message)) return;
     nowMs.value = Date.now();
     items.value = Array.isArray(message.items) ? message.items : [];
+    timeline.value = message.timeline;
     aimReminder.value = message.aimReminder?.active || message.aimReminder?.alwaysVisible
         ? message.aimReminder
         : undefined;
@@ -653,21 +699,24 @@ async function pollState(atMs = Date.now(), force = false) {
 }
 
 function syncNativeVisibility() {
-    const regularActive = overlayAppearance.enabled && (Boolean(visibleAimReminder.value) || visibleEffectTimers.value.length > 0 || visibleItems.value.length > 0 || visibleMechanics.value.length > 0 || visibleStackAlerts.value.length > 0);
-    const explicitPreview = [...visibleItems.value, ...visibleMechanics.value, ...visibleEffectTimers.value, ...visibleStackAlerts.value, ...(visibleAimReminder.value ? [visibleAimReminder.value] : [])]
-        .some(item => (item.previewExpiresAtMs || 0) > nowMs.value);
-    const active = regularActive || explicitPreview || Boolean(visibleTargetHealth.value);
+    const active = overlayActive.value;
     const bounds = layoutBounds.value;
     const stateKey = `${active}:${settings.iconSize}:${effectiveScalePercent.value}:${bounds.x}:${bounds.y}:${bounds.width}:${bounds.height}`;
     if (nativeStateKey === stateKey) return;
     nativeStateKey = stateKey;
     const clockSequence = Math.round((performance.timeOrigin + performance.now()) * 1000);
     nativeStateSequence = Math.max(nativeStateSequence + 1, clockSequence);
+    const sequence = nativeStateSequence;
+    const retryOnNextTick = () => {
+        if (sequence === nativeStateSequence) nativeStateKey = "";
+    };
     void fetch("/api/skill_overlay", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ active, ...bounds, sequence: nativeStateSequence }),
-    }).catch(() => undefined);
+        body: JSON.stringify({ active, ...bounds, sequence }),
+    }).then((response) => {
+        if (!response.ok) retryOnNextTick();
+    }).catch(retryOnNextTick);
 }
 
 function refreshOverlayAppearance() {
@@ -776,6 +825,13 @@ html.skill-overlay-page .v-application,
     font-family: "Microsoft YaHei", sans-serif;
     pointer-events: none;
     user-select: none;
+}
+
+.timeline-position {
+    position: absolute;
+    z-index: 8;
+    opacity: var(--overlay-opacity);
+    transform-origin: top left;
 }
 
 .target-health-overlay-list {
@@ -1638,7 +1694,7 @@ html.skill-overlay-page .v-application,
 }
 
 @keyframes boss-mechanic-enter {
-    0% { opacity: 0; transform: scale(.72); }
+    0% { opacity: var(--boss-mechanic-entry-opacity, 0); transform: scale(.72); }
     70% { opacity: 1; transform: scale(1.06); }
     100% { opacity: 1; transform: scale(1); }
 }

@@ -69,6 +69,10 @@ func applyNativeReminderDragOverride(message *nativeSkillOverlayMessage) {
 		return
 	}
 	switch snapshot.Kind {
+	case "timeline":
+		if item := message.Timeline; item != nil {
+			item.X, item.Y = snapshot.X, snapshot.Y
+		}
 	case "skill":
 		id, err := strconv.ParseUint(snapshot.ID, 10, 16)
 		if err != nil {
@@ -135,6 +139,8 @@ func applyNativeReminderPosition(settings *nativeReminderSettings, update native
 	x := max(-32000, min(32000, update.X))
 	y := max(-32000, min(32000, update.Y))
 	switch update.Kind {
+	case "timeline":
+		settings.Timeline.X, settings.Timeline.Y = x, y
 	case "skill":
 		id, err := strconv.ParseUint(update.ID, 10, 16)
 		if err != nil {

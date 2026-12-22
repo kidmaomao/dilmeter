@@ -898,6 +898,10 @@
                         </div>
                         <p v-else>尚未添加技能。先搜索技能，再填写该技能在你当前装备与状态下的实际 CD 秒数。</p>
                     </section>
+<TimelineSettings v-if="reminderCategory === 'timeline'" :config="timelineSettings"
+    :skills="allSkillDefinitions" :conditions="effectTimerConditionDefinitions" :rules="skillCooldownSettings.rules"
+    :opacity="buffOverlaySettings.opacity" :normalize-search="toSimplified"
+    @change="timelineSettings = $event; reminderProfileSettingsDirty = true" @preview="previewTimeline" />
 <section v-show="reminderCategory === 'effect'" class="boss-mechanic-settings effect-timer-settings" aria-label="Buff 效果计时条设置">
                         <header>
                             <div>
@@ -1437,6 +1441,8 @@
 </template>
 
 <script setup lang="ts">
+import TimelineSettings from "./TimelineSettings.vue";
+import { defaultTimeline, normalizeTimeline, type TimelineFrame } from "@/timelineReminder";
 import BossSkillReminderSettings from "./BossSkillReminderSettings.vue";
 import SpeechMakerDialog from "@/components/SpeechMakerDialog.vue";
 import { createBurstPreview, createScorePreview, type BurstPreviewPhase } from "@/burstReminderView";
@@ -1825,6 +1831,7 @@ const teamReminderCategories = computed(() => [
 const reminderCategories = [
     { id: "buff", label: "Buff 提醒", icon: "mdi-bell-outline" },
     { id: "cooldown", label: "技能 CD 提醒", icon: "mdi-clock-outline" },
+    { id: "timeline", label: "时间轴提醒", icon: "mdi-timeline-clock-outline" },
     { id: "effect", label: "Buff 效果计时条", icon: "mdi-timer-sand" },
     { id: "aim", label: "瞄准提醒", icon: "mdi-crosshairs" },
     { id: "debuff", label: "Boss Debuff 提醒", icon: "mdi-shield-alert-outline" },
@@ -1846,6 +1853,7 @@ const buffAlertSettingsDirty = ref(false);
 const debuffAlertSettings = ref(loadDebuffAlertSettings());
 const debuffAlertSettingsDirty = ref(false);
 const skillCooldownSettings = ref(loadSkillCooldownSettings());
+const timelineSettings = ref(defaultTimeline());
 const magnumRangeIdentificationOptions = Array.from({ length: 21 }, (_, level) => ({
     level,
     bonus: level * MAGNUM_RANGE_PER_IDENTIFICATION_LEVEL,
@@ -1905,6 +1913,7 @@ const reminderProfileStore = ref(loadReminderProfileStore({
     buffRules: buffOverlaySettings.value.rules,
     debuffSettings: debuffAlertSettings.value,
     aimReminder: skillCooldownSettings.value.aimReminder,
+    timeline: timelineSettings.value,
     skillRules: skillCooldownSettings.value.rules,
     bossMechanicSettings: bossMechanicSettings.value,
     effectTimerSettings: effectTimerSettings.value,
@@ -3224,13 +3233,42 @@ function persistBossMechanicSettings() {
     showNotice("Boss 特殊机制提醒设定已保存。", "success");
 }
 
+// The desktop runtime may already have received the orb while the report
+// was hidden. Read the live deadline only while its settings are on screen.
+const desktopOrbEndsAtMs = ref(0);
+watch(() => {
+    const rule = bossMechanicSettings.value.rules["miel-orb"];
+    if (isStandalone.value || isRecordReplay.value || activeTab.value !== "alerts" || reminderCategory.value !== "boss"
+        || !rule?.enabled || !rule.showCountdown) return 0;
+    return Math.floor(skillCooldownClock.value / 1000);
+}, async (tick, _, onCleanup) => {
+    if (!tick || document.hidden) {
+        desktopOrbEndsAtMs.value = 0;
+        return;
+    }
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    try {
+        const response = await fetch("/api/skill_overlay/state", { cache: "no-store", signal: controller.signal });
+        if (!response.ok) return;
+        const message = await response.json() as SkillCooldownOverlayMessage;
+        const orb = message.mechanics?.find(item => item.key === "miel-orb" && !item.previewExpiresAtMs);
+        if (!controller.signal.aborted) desktopOrbEndsAtMs.value = orb?.endsAtMs ?? 0;
+    } catch {
+        // The report's event stream remains usable during a missed snapshot.
+    }
+});
+
 function bossMechanicRuntimeStatus(key: string) {
     const runtime = bossMechanicRuntime.value[key];
-    if (!runtime || runtime.endsAtMs <= skillCooldownClock.value) return key === "miel-green-curtain" ? "识别四王立即播报首轮；捕捉首轮后开始每 63 秒的提前提醒" : "等待捕捉机制信号";
-    if (runtime.mielOrb && !isMielOrbVisible(runtime.mielOrb, skillCooldownClock.value)) {
+    const now = skillCooldownClock.value;
+    const liveOrb = key === "miel-orb" && desktopOrbEndsAtMs.value > now;
+    const endsAtMs = liveOrb ? desktopOrbEndsAtMs.value : runtime?.endsAtMs;
+    if (!endsAtMs || endsAtMs <= now) return key === "miel-green-curtain" ? "识别四王立即播报首轮；捕捉首轮后开始每 63 秒的提前提醒" : "等待捕捉机制信号";
+    if (!liveOrb && runtime?.mielOrb && !isMielOrbVisible(runtime.mielOrb, now)) {
         return `已按 ${runtime.mielOrb.requiredContacts} 次触碰反馈确认安全`;
     }
-    const remaining = Math.max(0, runtime.endsAtMs - skillCooldownClock.value) / 1000;
+    const remaining = (endsAtMs - now) / 1000;
     return `已触发，剩余 ${remaining >= 10 ? Math.ceil(remaining) : Math.ceil(remaining * 10) / 10} 秒`;
 }
 
@@ -3409,6 +3447,7 @@ function currentReminderSnapshot(): ReminderProfileSnapshot {
         buffRules: buffOverlaySettings.value.rules,
         debuffSettings: debuffAlertSettings.value,
         aimReminder: skillCooldownSettings.value.aimReminder,
+        timeline: timelineSettings.value,
         skillRules: Object.fromEntries(Object.entries(skillCooldownSettings.value.rules)
             .filter(([, rule]) => !rule.barOnly)),
         bossMechanicSettings: bossMechanicSettings.value,
@@ -3439,6 +3478,7 @@ function applyReminderProfile(profileId: string) {
     buffOverlaySettings.value.rules = snapshot.buffRules;
     debuffAlertSettings.value = snapshot.debuffSettings;
     skillCooldownSettings.value.aimReminder = snapshot.aimReminder;
+    timelineSettings.value = normalizeTimeline(snapshot.timeline);
     skillCooldownSettings.value.rules = withoutLegacyBarRules(Object.fromEntries(Object.entries(snapshot.skillRules).map(([rawId, rawRule]) => {
         const skillId = Number(rawId);
         const rule = rawRule as SkillCooldownRule;
@@ -3878,7 +3918,7 @@ function reloadExternalSkillCooldownSettings(event: Event) {
 
 interface NativeReminderDragState {
     sequence: number;
-    kind: "buff" | "debuff" | "skill" | "aim" | "mechanic" | "target-health" | "effect" | "stack" | "";
+    kind: "buff" | "debuff" | "skill" | "aim" | "timeline" | "mechanic" | "target-health" | "effect" | "stack" | "";
     id: string;
     x: number;
     y: number;
@@ -3905,6 +3945,17 @@ async function pollNativeReminderDragState() {
                 rule.y = y;
                 changed = true;
                 if (!state.dragging) saveSkillCooldownSettings(skillCooldownSettings.value);
+            }
+        } else if (state.kind === "timeline") {
+            timelineSettings.value.x = x;
+            timelineSettings.value.y = y;
+            changed = true;
+            if (!state.dragging) {
+                const profile = activeReminderProfile.value;
+                if (profile) {
+                    profile.timeline = { ...normalizeTimeline(profile.timeline), x, y };
+                    saveReminderProfileStore(reminderProfileStore.value);
+                }
             }
         } else if (state.kind === "aim") {
             skillCooldownSettings.value.aimReminder.x = x;
@@ -4017,6 +4068,7 @@ async function syncNativeReminderSettings(): Promise<boolean> {
             forcedBossRaceIds,
             rules: debuffRules,
         },
+        timeline: normalizeTimeline(timelineSettings.value),
         skillCooldowns: {
             // Skill completion uses the common reminder volume in the
             // existing settings UI, but its timing is native-owned.
@@ -4528,6 +4580,10 @@ function observeActiveMielOrbContact(damage: eventDamage, atMs: number) {
     if (nextOrb === runtime.mielOrb) return;
     bossMechanicRuntime.value["miel-orb"] = { ...runtime, mielOrb: nextOrb };
     publishSkillCooldownOverlayState();
+}
+
+function previewTimeline(frame: TimelineFrame, duration: number, at: number) {
+    if (!isStandalone.value) void showDesktopReminderPreview({ timeline: frame }, duration, at);
 }
 
 function previewAimReminder() {

@@ -47,6 +47,26 @@ func TestParseSkillExecutePacketRejectsInvalidMessage(t *testing.T) {
 	}
 }
 
+func TestMagicSealOnlySkipsKnownTargetLayout(t *testing.T) {
+	msg := Message{NewMessageElemShort(59045), NewMessageElemLong(12345),
+		NewMessageElemInt(0), NewMessageElemInt(1), NewMessageElemFloat(10), NewMessageElemFloat(20)}
+	check := func(fields Message, want uint32) {
+		t.Helper()
+		got, err := ParseSkillExecutePacket(fields)
+		if err != nil || got.ActionId != want {
+			t.Fatalf("action = %#v, err = %v, want id %d", got, err, want)
+		}
+	}
+	check(msg, 0)
+	check(msg[:2], 12345)
+	msg[3] = NewMessageElemInt(0)
+	check(msg, 12345)
+	msg[3], msg[5] = NewMessageElemInt(1), NewMessageElemInt(20)
+	check(msg, 12345)
+	msg[0], msg[5] = NewMessageElemShort(59040), NewMessageElemFloat(20)
+	check(msg, 12345)
+}
+
 func TestThunderExecuteFlagsAreNotActionIds(t *testing.T) {
 	msg := Message{NewMessageElemShort(30102), NewMessageElemInt(100), NewMessageElemInt(1)}
 	got, err := ParseSkillExecutePacket(msg)
@@ -119,7 +139,7 @@ func TestFighterTargetIsNotDedupToken(t *testing.T) {
 }
 
 func TestArcheryExecuteFlagsAreNotActionIds(t *testing.T) {
-	for _, skill := range []uint16{21001, 21002} {
+	for _, skill := range []uint16{21001, 21002, 21006, 21007} {
 		msg := Message{NewMessageElemShort(skill), NewMessageElemInt(520), NewMessageElemInt(1)}
 		got, err := ParseSkillExecutePacket(msg)
 		if err != nil || got.ActionId != 0 {
@@ -155,5 +175,18 @@ func TestStingerExecuteTargetIsNotDedupToken(t *testing.T) {
 		if err != nil || got.ActionId != 0 {
 			t.Fatalf("archery %d target form used as token: %#v %v", skill, got, err)
 		}
+	}
+}
+
+func TestDeathMarkModeIsNotAnActionID(t *testing.T) {
+	msg := Message{NewMessageElemShort(27010), NewMessageElemInt(470), NewMessageElemInt(1)}
+	action, err := ParseSkillExecutePacket(msg)
+	if err != nil || action.ActionId != 0 {
+		t.Fatalf("mode: %#v %v", action, err)
+	}
+	msg[2] = NewMessageElemInt(0)
+	action, err = ParseSkillExecutePacket(msg)
+	if err != nil || action.ActionId != 470 {
+		t.Fatalf("unexpected layout: %#v %v", action, err)
 	}
 }

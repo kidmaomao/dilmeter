@@ -37,6 +37,7 @@ const (
 )
 
 type nativeReminderSettings struct {
+	Timeline          timelineSettings            `json:"timeline"`
 	Burst             nativeBurstSettings         `json:"burst"`
 	Buff              nativeBuffSettings          `json:"buff"`
 	Debuff            nativeDebuffSettings        `json:"debuff"`
@@ -321,6 +322,7 @@ type nativeEffectTimerRuntime struct {
 }
 
 type nativeReminderRuntime struct {
+	timeline           *timelineRun
 	scoreReminders     map[string]*scoreReminder
 	scoreCues          map[string]*scoreReminder
 	bossSkills         bossSkillRuntime
@@ -418,6 +420,7 @@ func startNativeReminderRuntime(ctx context.Context, publisher *eventPublisher) 
 		playSound:              queueNativeReminderSound,
 		healer:                 newHealerMonitor(healerSettingsPath()),
 	}
+	runtime.syncTimeline()
 	runtime.preferredBossID = runtime.settings.PreferredBossID
 	prepareNativeTornadoSound(runtime.settings)
 	setNativeReminderOverlaysLocked(nativeReminderSettingsLocked(runtime.settings))
@@ -441,6 +444,7 @@ func (runtime *nativeReminderRuntime) loop() {
 			runtime.settingsMu.Lock()
 			previousToah := runtime.settings.SkillCooldowns.Rules[toahSkillID]
 			runtime.settings = normalizeNativeReminderSettings(settings)
+			runtime.syncTimeline()
 			nextToah := runtime.settings.SkillCooldowns.Rules[toahSkillID]
 			// Preserve the quantity and silently re-evaluate edited thresholds.
 			runtime.dorcha.Below = runtime.dorcha.Observed && runtime.dorcha.Quantity < nativeDorchaThreshold(runtime.settings.SkillCooldowns.Rules[dorchaMasterySkillID].QuantityThreshold)
@@ -511,6 +515,9 @@ func (runtime *nativeReminderRuntime) loop() {
 }
 
 func (runtime *nativeReminderRuntime) onEvent(current event.IEvent) {
+	if runtime.timeline != nil {
+		defer runtime.observeTimeline(current)
+	}
 	if runtime.healer != nil {
 		runtime.healer.onEvent(current, runtime)
 	}
@@ -520,6 +527,7 @@ func (runtime *nativeReminderRuntime) onEvent(current event.IEvent) {
 	switch value := current.(type) {
 	case *event.EventLocalEntity:
 		if value.Reset || value.Id != runtime.localID {
+			runtime.timeline = nil
 			runtime.brontasPosition = nativeBrontasPosition{}
 			runtime.brontasRocks = nil
 			runtime.clearBrontasLiveRays()
@@ -541,6 +549,7 @@ func (runtime *nativeReminderRuntime) onEvent(current event.IEvent) {
 			delete(runtime.skillCooldowns, darkEnergySkillID)
 		}
 		if value.Reset {
+			clear(runtime.bossMechanics)
 			runtime.brontasRocks = nil
 			runtime.brontasGuide = brontasGuideFrame{}
 			runtime.brontasRockPhases = nil
@@ -557,6 +566,9 @@ func (runtime *nativeReminderRuntime) onEvent(current event.IEvent) {
 			runtime.resetSettingsDependentState()
 		}
 		runtime.localID = value.Id
+		if runtime.timeline == nil && runtime.settings.Timeline.Enabled {
+			runtime.syncTimeline()
+		}
 	case *event.EventMusicPerformance:
 		runtime.observeScoreReminder(value)
 	case *event.EventWorldProp:
@@ -568,6 +580,13 @@ func (runtime *nativeReminderRuntime) onEvent(current event.IEvent) {
 			runtime.selectedTargetID = value.TargetId
 		}
 	case *event.EventEntityAppear:
+		// A replacement Miel starts a new attempt. Losing sight of a fragment
+		// or selecting a different report target doesn't end the current one.
+		if orb := runtime.bossMechanics["miel-orb"]; orb.BossID != "" && orb.BossID != value.Id &&
+			(value.RaceId == 7603 || value.RaceId == 7615) {
+			delete(runtime.bossMechanics, "miel-orb")
+			delete(runtime.recentBossMechanicAtMs, "miel-orb")
+		}
 		entity := runtime.ensureEntity(value.Id)
 		if entity.Known && entity.RaceID != value.RaceId {
 			runtime.cancelBossSkills(value.Id)
@@ -990,10 +1009,13 @@ func (runtime *nativeReminderRuntime) observeSkillCooldown(skillID uint16, usedA
 	}
 	previous, observed := runtime.skillCooldowns[skillID]
 	duplicateWindowMs := int64(1500)
-	if nativeCumulativeCooldownSkill(skillID) {
+	// An actual ready/reset followed by a confirmed recast can be faster
+	// than the usual technique/CC overlap window. Hits remain fallbacks.
+	readyRecast := !fallback && (skillID < 58000 || skillID > 58018) && previous.ReadyAtMs > 0 && usedAtMs >= previous.ReadyAtMs
+	if nativeCumulativeCooldownSkill(skillID) || readyRecast {
 		duplicateWindowMs = 120
 	}
-	if observed && nativeAbsInt64(previous.UsedAtMs-usedAtMs) <= duplicateWindowMs {
+	if observed && usedAtMs <= previous.UsedAtMs+duplicateWindowMs {
 		return
 	}
 	if fallback && observed && previous.ReadyAtMs > usedAtMs {
@@ -1136,6 +1158,16 @@ func (runtime *nativeReminderRuntime) observeToahProgress(progress float64, atMs
 }
 
 func (runtime *nativeReminderRuntime) refreshSkillCooldownsFromToah(atMs int64) {
+	if t := runtime.timeline; t != nil {
+		for _, s := range t.plan {
+			if s.Type == "variable" && nativeRefreshableFromToah(s.ID, false) {
+				tm := t.timers[s.ID]
+				if tm.used <= atMs && atMs < tm.ready {
+					tm.ready = atMs
+				}
+			}
+		}
+	}
 	for skillID, cooldown := range runtime.skillCooldowns {
 		petSkill := cooldown.PetSkill
 		switch runtime.settings.SkillCooldowns.Rules[skillID].OwnerMode {
@@ -2028,7 +2060,8 @@ func (runtime *nativeReminderRuntime) publishNativeSkillState(now time.Time) {
 		IconSize: runtime.settings.SkillCooldowns.IconSize, OverlayEnabled: runtime.settings.Buff.OverlayEnabled,
 		DPIPercent: runtime.settings.Buff.DPIPercent, Opacity: runtime.settings.Buff.Opacity,
 	}
-	visible := targetHealth != nil || aimReminder != nil || len(effectTimers) > 0 || len(mechanics) > 0 || len(stackAlerts) > 0
+	timeline := runtime.timelineFrame(nowMs)
+	visible := timeline != nil || targetHealth != nil || aimReminder != nil || len(effectTimers) > 0 || len(mechanics) > 0 || len(stackAlerts) > 0
 	if !visible {
 		for _, item := range items {
 			visible = nativeSkillReminderItemVisible(item, nowMs)
@@ -2038,6 +2071,7 @@ func (runtime *nativeReminderRuntime) publishNativeSkillState(now time.Time) {
 		}
 	}
 	keyData, _ := json.Marshal(struct {
+		Timeline     *timelineFrame                  `json:"timeline,omitempty"`
 		Items        []nativeSkillOverlayItem        `json:"items"`
 		AimReminder  *nativeAimReminderOverlayItem   `json:"aimReminder,omitempty"`
 		TargetHealth *nativeTargetHealthOverlayItem  `json:"targetHealth,omitempty"`
@@ -2046,14 +2080,15 @@ func (runtime *nativeReminderRuntime) publishNativeSkillState(now time.Time) {
 		StackAlerts  []nativeBuffStackOverlayItem    `json:"stackAlerts"`
 		Settings     nativeSkillOverlaySettings      `json:"settings"`
 		Visible      bool                            `json:"visible"`
-	}{items, aimReminder, targetHealth, effectTimers, mechanics, stackAlerts, settings, visible})
+	}{timeline, items, aimReminder, targetHealth, effectTimers, mechanics, stackAlerts, settings, visible})
 	key := string(keyData)
 	if key == runtime.lastSkillStateKey && !skillOverlayPreviewNeedsRefresh() {
 		return
 	}
 	runtime.lastSkillStateKey = key
 	data, _ := json.Marshal(nativeSkillOverlayMessage{
-		Type: "skill-cooldown-state", AtMs: nowMs, Items: items,
+		Timeline: timeline,
+		Type:     "skill-cooldown-state", AtMs: nowMs, Items: items,
 		AimReminder: aimReminder, TargetHealth: targetHealth, EffectTimers: effectTimers, Mechanics: mechanics, StackAlerts: stackAlerts, Settings: settings,
 	})
 	setSkillOverlayState(data)
@@ -2272,6 +2307,7 @@ type nativeSkillOverlaySettings struct {
 }
 
 type nativeSkillOverlayMessage struct {
+	Timeline     *timelineFrame                  `json:"timeline,omitempty"`
 	Revision     uint64                          `json:"revision,omitempty"`
 	Type         string                          `json:"type"`
 	AtMs         int64                           `json:"atMs"`
@@ -2396,6 +2432,7 @@ func sortedNativeDebuffRules(rules map[uint32]nativeDebuffRule) []nativeDebuffRu
 }
 
 func normalizeNativeReminderSettings(settings nativeReminderSettings) nativeReminderSettings {
+	settings.Timeline.normalize()
 	settings.Burst = normalizeNativeBurstSettings(settings.Burst)
 	legacyVisualSettings := settings.Buff.Opacity == 0
 	locked := true
@@ -2675,8 +2712,15 @@ func (runtime *nativeReminderRuntime) resetSettingsDependentState() {
 	runtime.buffStackAlerts = make(map[uint32]nativeBuffStackRuntime)
 	runtime.announcedDebuffSounds = make(map[string]struct{})
 	runtime.debuffMissingSinceMs = make(map[string]int64)
+	// The report also syncs settings on target and resource changes. Keep
+	// the packet's original deadline, contact checkpoint and sound dedup.
+	orb, hasOrb := runtime.bossMechanics["miel-orb"]
 	runtime.recentBossMechanicAtMs = make(map[string]int64)
 	runtime.bossMechanics = make(map[string]nativeBossMechanicRuntime)
+	if hasOrb && runtime.settings.BossMechanics.Rules["miel-orb"].Enabled {
+		runtime.bossMechanics["miel-orb"] = orb
+		runtime.recentBossMechanicAtMs["miel-orb"] = orb.StartedAtMs
+	}
 	runtime.effectTimers = make(map[string]nativeEffectTimerRuntime)
 	runtime.lastBuffStateKey = ""
 	runtime.lastDebuffStateKey = ""

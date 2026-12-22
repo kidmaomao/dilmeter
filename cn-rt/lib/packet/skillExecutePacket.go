@@ -26,18 +26,34 @@ func ParseSkillExecutePacket(msg Message) (*SkillExecutePacket, error) {
 
 	switch msg[1].Type() {
 	case MessageElemTypeInt:
-		// CN Thunder repeats (100,1) on every confirmed release. Like the
-		// archery mode below, 100 is not a unique execution identifier.
-		if result.SkillId == 30102 && len(msg) == 3 && msg[1].Data().(uint32) == 100 && msg[2].Type() == MessageElemTypeInt && msg[2].Data().(uint32) == 1 {
-			return result, nil
-		}
-		// CN archery repeats (520,1) for every shot; 520 is a mode flag,
-		// not a unique action id. Normal archery must not suppress Magnum.
-		if (result.SkillId == 21001 || result.SkillId == 21002) && len(msg) == 3 && msg[1].Data().(uint32) == 520 && msg[2].Type() == MessageElemTypeInt && msg[2].Data().(uint32) == 1 {
-			return result, nil
+		// These exact (mode, 1) layouts repeat on every confirmed cast.
+		if len(msg) == 3 && msg[2].Type() == MessageElemTypeInt && msg[2].Data().(uint32) == 1 {
+			mode := msg[1].Data().(uint32)
+			switch result.SkillId {
+			case 30102: // Thunder
+				if mode == 100 {
+					return result, nil
+				}
+			case 21001, 21002, 21006, 21007: // archery
+				if mode == 520 {
+					return result, nil
+				}
+			case 27010: // Death Mark
+				if mode == 470 {
+					return result, nil
+				}
+			}
 		}
 		result.ActionId = msg[1].Data().(uint32)
 	case MessageElemTypeLong:
+		// Magic Seal confirms the target followed by (0,1) and two floats.
+		// Reusing this target must restart the cooldown on each release.
+		if result.SkillId == 59045 && len(msg) == 6 &&
+			msg[2].Type() == MessageElemTypeInt && msg[2].Data().(uint32) == 0 &&
+			msg[3].Type() == MessageElemTypeInt && msg[3].Data().(uint32) == 1 &&
+			msg[4].Type() == MessageElemTypeFloat && msg[5].Type() == MessageElemTypeFloat {
+			return result, nil
+		}
 		// Healing Hands confirms the healed entity followed by (0,1).
 		// Repeated heals on the same entity are distinct successful casts.
 		if result.SkillId == 59000 && len(msg) == 4 && msg[2].Type() == MessageElemTypeInt && msg[3].Type() == MessageElemTypeInt && msg[2].Data().(uint32) == 0 && msg[3].Data().(uint32) == 1 {

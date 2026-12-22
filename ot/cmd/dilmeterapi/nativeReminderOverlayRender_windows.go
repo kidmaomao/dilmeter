@@ -302,17 +302,9 @@ func renderNativeSkillReminder(hwnd uintptr) bool {
 		setNativeReminderHitRegions(nil)
 		return false
 	}
-	skillOverlayState.RLock()
-	data := append([]byte(nil), skillOverlayState.data...)
-	skillOverlayState.RUnlock()
-	var message nativeSkillOverlayMessage
-	if json.Unmarshal(data, &message) != nil {
-		setNativeReminderHitRegions(nil)
-		return false
-	}
-	applyNativeReminderDragOverride(&message)
 	nowMs := time.Now().UnixMilli()
-	if !nativeSkillOverlayMessageVisible(message, nowMs) {
+	message, visible := currentNativeSkillOverlayFrame(nowMs)
+	if !visible {
 		setNativeReminderHitRegions(nil)
 		return false
 	}

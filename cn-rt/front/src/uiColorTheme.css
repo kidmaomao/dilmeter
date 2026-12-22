@@ -104,7 +104,7 @@
     input,
     select,
     textarea
-):not(.healer-health-card *, .healer-buff-strip *) {
+):not(.healer-health-card *, .healer-buff-strip *, .timeline-visual *) {
     color: var(--ui-theme-text) !important;
     text-shadow: none !important;
 }

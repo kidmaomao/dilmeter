@@ -37,22 +37,24 @@ const (
 	// (skill id, milliseconds) reductions.
 	OpcodeSkillCooldownReset  = 27049
 	OpcodeSkillCooldownReduce = 27069
-	OpcodeChangeStanceRes     = 28201
-	OpcodeChangeStance        = 28202
-	OpcodeStatUpdatePrivate   = 30000
-	OpcodeStatUpdatePublic    = 30002
-	OpcodeCombatTargetUpdate  = 31002
-	OpcodeSkillTarget         = 31006
-	OpcodeSetCombatTarget     = 31008
-	OpcodeSetFinisher         = 31009
-	OpcodeSetFinisher2        = 31010
-	OpcodeCombatActionPack    = 31014
-	OpcodeCombatActionPackV2  = 31030
-	OpcodeCombatAttackRes     = 32001
-	OpcodeEffect              = 37009
-	OpcodeEffectDelayed       = 37013
-	OpcodeConditionUpdate     = 41000
-	OpcodeSharpMind           = 42014
+	// Same list format, seen for Echoes of Salvation with different reductions per cast.
+	OpcodeSkillCooldownReduceAlt = 27070
+	OpcodeChangeStanceRes        = 28201
+	OpcodeChangeStance           = 28202
+	OpcodeStatUpdatePrivate      = 30000
+	OpcodeStatUpdatePublic       = 30002
+	OpcodeCombatTargetUpdate     = 31002
+	OpcodeSkillTarget            = 31006
+	OpcodeSetCombatTarget        = 31008
+	OpcodeSetFinisher            = 31009
+	OpcodeSetFinisher2           = 31010
+	OpcodeCombatActionPack       = 31014
+	OpcodeCombatActionPackV2     = 31030
+	OpcodeCombatAttackRes        = 32001
+	OpcodeEffect                 = 37009
+	OpcodeEffectDelayed          = 37013
+	OpcodeConditionUpdate        = 41000
+	OpcodeSharpMind              = 42014
 	// OpcodeSkillListState carries local SLST<skill-id> state updates. The
 	// combat-astrology Grand Conjunction critical-CD effect uses this signal.
 	OpcodeSkillListState = 135688

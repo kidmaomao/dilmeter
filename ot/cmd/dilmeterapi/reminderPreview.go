@@ -11,6 +11,7 @@ import (
 // Preview state is separate from live combat state. Each key owns a fixed
 // deadline; another preview or a live refresh cannot erase or extend it.
 type reminderPreviewRequest struct {
+	Timeline     *timelineFrame                 `json:"timeline,omitempty"`
 	AtMs         int64                          `json:"atMs"`
 	DurationMs   int64                          `json:"durationMs"`
 	Items        []nativeSkillOverlayItem       `json:"items"`
@@ -37,6 +38,12 @@ func mergeReminderPreviewsLocked(message nativeSkillOverlayMessage, nowMs int64)
 	sort.Strings(keys)
 	for _, key := range keys {
 		preview := skillOverlayState.previews[key].Content
+		if preview.Timeline != nil {
+			if drag := currentNativeReminderDrag(); drag.Kind == "timeline" && (drag.Dragging || drag.pending) {
+				preview.Timeline.X, preview.Timeline.Y = drag.X, drag.Y
+			}
+			message.Timeline = preview.Timeline
+		}
 		for _, item := range preview.Items {
 			items := make([]nativeSkillOverlayItem, 0, len(message.Items)+1)
 			for _, live := range message.Items {
@@ -124,6 +131,32 @@ func setReminderPreview(request reminderPreviewRequest, nowMs int64) {
 		item.X, item.Y = max(-32000, min(32000, item.X)), max(-32000, min(32000, item.Y))
 		put("skill:"+strconv.Itoa(int(item.SkillID)), reminderPreviewRequest{Items: []nativeSkillOverlayItem{item}})
 	}
+	if source := request.Timeline; source != nil {
+		item := *source
+		item.PreviewExpiresAtMs = expires
+		item.X, item.Y = max(-32000, min(32000, item.X)), max(-32000, min(32000, item.Y))
+		for i := range item.Slots {
+			slot := &item.Slots[i]
+			slot.ReadyAtMs, slot.GroupReadyMs = shift(slot.ReadyAtMs), shift(slot.GroupReadyMs)
+		}
+		for i := range item.Reserves {
+			item.Reserves[i].ReadyAtMs = shift(item.Reserves[i].ReadyAtMs)
+		}
+		for i := range item.Buffs {
+			b := &item.Buffs[i]
+			b.EndsAtMs, b.ReadyAtMs = shift(b.EndsAtMs), shift(b.ReadyAtMs)
+		}
+		for i := range item.Held {
+			item.Held[i].SinceMs = shift(item.Held[i].SinceMs)
+		}
+		if item.Buff != nil {
+			item.Buff.EndsAtMs = shift(item.Buff.EndsAtMs)
+		}
+		if item.Result != nil {
+			item.Result.EndsAtMs = expires
+		}
+		put("timeline", reminderPreviewRequest{Timeline: &item})
+	}
 	if source := request.AimReminder; source != nil {
 		item := *source
 		item.StartedAtMs, item.ReadyAtMs = shift(item.StartedAtMs), shift(item.ReadyAtMs)
@@ -159,9 +192,12 @@ func handleReminderPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	var request reminderPreviewRequest
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 32*1024)).Decode(&request) != nil ||
+		(request.Timeline != nil && (request.Timeline.Count < 0 || request.Timeline.Count > 8 ||
+			len(request.Timeline.Slots) > request.Timeline.Count || len(request.Timeline.Slots)+len(request.Timeline.Buffs)+len(request.Timeline.Held)+len(request.Timeline.Reserves) == 0 ||
+			len(request.Timeline.Slots)+len(request.Timeline.Buffs)+len(request.Timeline.Held)+len(request.Timeline.Reserves) > 36)) ||
 		request.AtMs <= 0 || request.DurationMs < 100 || request.DurationMs > 120000 ||
 		len(request.Items)+len(request.EffectTimers)+len(request.StackAlerts) > 32 ||
-		(len(request.Items)+len(request.EffectTimers)+len(request.StackAlerts) == 0 && request.AimReminder == nil && request.TargetHealth == nil) {
+		(len(request.Items)+len(request.EffectTimers)+len(request.StackAlerts) == 0 && request.AimReminder == nil && request.TargetHealth == nil && request.Timeline == nil) {
 		http.Error(w, "invalid reminder preview", http.StatusBadRequest)
 		return
 	}

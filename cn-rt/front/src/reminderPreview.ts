@@ -3,7 +3,7 @@ import { isCumulativeCooldownSkill, hasFullEnergyMode, FULL_ENERGY_FLASH_MS, TOA
 import { isEnergySkill } from "./skillEnergy";
 import { DORCHA_MASTERY_SKILL_ID, normalizeDorchaThreshold, dorchaQuantityOverlayItem } from "./dorcha";
 
-export type ReminderPreviewContent = Pick<SkillCooldownOverlayMessage, "items" | "aimReminder" | "effectTimers" | "stackAlerts" | "targetHealth">;
+export type ReminderPreviewContent = Pick<SkillCooldownOverlayMessage, "timeline" | "items" | "aimReminder" | "effectTimers" | "stackAlerts" | "targetHealth">;
 export type ReminderPreview = Partial<ReminderPreviewContent>;
 
 let requestQueue: Promise<void> = Promise.resolve();

@@ -26,6 +26,7 @@ var OpCodeStringMap = map[uint32]string{
 	27028: "OpcodeSkillPrepareEnd",
 	27049: "OpcodeSkillCooldownReset",
 	27069: "OpcodeSkillCooldownReduce",
+	27070: "OpcodeSkillCooldownReduceAlt",
 	28201: "OpcodeChangeStanceRes",
 	28202: "OpcodeChangeStance",
 	30000: "OpcodeStatUpdatePrivate",

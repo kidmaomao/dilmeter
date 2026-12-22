@@ -43,8 +43,8 @@ type eventPublisher struct {
 	currentClientId        uint32
 	localEntityId          uint64
 	localEntityReliable    bool
-	recentSkillActionIds   map[uint32]struct{}
-	recentSkillActionOrder []uint32
+	recentSkillActionIds   map[skillActionKey]int64
+	recentSkillActionOrder []skillActionKey
 	recentBossSkillAt      map[string]int64
 	bossSkillEvidence      map[string]bossSkillEvidence
 	recentCooldownSignals  map[uint16]uint64
@@ -98,8 +98,8 @@ func newEventPublisher(ctx context.Context, r *packet.GameServerPacketReader) *e
 		currentClientId:        1,
 		localEntityId:          0,
 		localEntityReliable:    false,
-		recentSkillActionIds:   make(map[uint32]struct{}, 256),
-		recentSkillActionOrder: make([]uint32, 0, 256),
+		recentSkillActionIds:   make(map[skillActionKey]int64, 256),
+		recentSkillActionOrder: make([]skillActionKey, 0, 256),
 		recentBossSkillAt:      make(map[string]int64, 32),
 		recentCooldownSignals:  make(map[uint16]uint64, 8),
 		statCache:              make(map[uint64]map[uint32]float64, 64),
@@ -504,7 +504,7 @@ func (t *eventPublisher) loop() {
 				}
 				continue
 
-			case packet.OpcodeSkillCooldownReduce:
+			case packet.OpcodeSkillCooldownReduce, packet.OpcodeSkillCooldownReduceAlt:
 				if err := t.publishSkillCooldownReducePacket(p); err != nil {
 					logger.Println("ParseSkillCooldownReducePacket failed:", err)
 				}
@@ -683,7 +683,7 @@ func (t *eventPublisher) loop() {
 						if actionID == 0 {
 							actionID = pack.CombatActionId
 						}
-						if t.acceptSkillAction(actionID) {
+						if t.acceptCombatAction(action.EntityId, action.SkillId, actionID) {
 							t.publish(obsActionEvidence(&event.EventSkillAction{
 								EventBase: event.EventBase{
 									EventId: event.EventIdSkillAction,
@@ -1364,19 +1364,58 @@ func (t *eventPublisher) reconcileLocalEntityInfo(entity *packet.EntityInfo) (ui
 	return resolved, true, true
 }
 
-// acceptSkillAction rejects only an identical non-zero combat action id. It
-// deliberately does not use a time threshold, so real rapid casts and
-// condition-triggered refreshes are still counted.
-func (t *eventPublisher) acceptSkillAction(actionID uint32) bool {
-	if actionID == 0 {
+// Combat action IDs identify an action. Execute acknowledgements can instead
+// repeat a target, a reusable world object or a mode flag. Never let one
+// caster, skill or damage fallback consume another release's confirmation.
+type skillActionKey struct {
+	source     uint64
+	skill      uint16
+	identifier uint64
+	execute    bool
+}
+
+func (t *eventPublisher) acceptCombatAction(source uint64, skill uint16, id uint32) bool {
+	return id == 0 || t.acceptSkillAction(skillActionKey{source: source, skill: skill, identifier: uint64(id)}, 0)
+}
+
+func (t *eventPublisher) acceptSkillExecute(p *packet.GamePacket, action *packet.SkillExecutePacket) bool {
+	// Known mode/target layouts have no identifier. Keep each release for
+	// the skill timeline, including rapid shots. Timers merge the duplicate
+	// observations that belong to a single use.
+	if action.ActionId == 0 {
 		return true
 	}
-	if _, exists := t.recentSkillActionIds[actionID]; exists {
-		return false
+	key := skillActionKey{source: p.Id, skill: action.SkillId, identifier: uint64(action.ActionId), execute: true}
+	if len(p.Msg) > 1 && p.Msg[1].Type() == packet.MessageElemTypeLong {
+		// Keep all 64 bits for duplicate detection, even when the public
+		// CombatActionId is a folded token.
+		key.identifier = p.Msg[1].Data().(uint64)
+		if key.identifier == p.Id || t.entityCache[key.identifier] != nil {
+			action.ActionId = 0
+		}
 	}
+	// A genuine integer action ID remains unique for the whole cache lifetime.
+	if action.ActionId != 0 && p.Msg[1].Type() == packet.MessageElemTypeInt {
+		return t.acceptSkillAction(key, 0)
+	}
+	return t.acceptSkillAction(key, p.At.UnixMilli())
+}
 
-	t.recentSkillActionIds[actionID] = struct{}{}
-	t.recentSkillActionOrder = append(t.recentSkillActionOrder, actionID)
+// Only collapse adjacent copies of a release. Some skills can be cast
+// again after a few hundred ms. Combat packets retain ID-based deduplication.
+func (t *eventPublisher) acceptSkillAction(key skillActionKey, atMs int64) bool {
+	if t.recentSkillActionIds == nil {
+		t.recentSkillActionIds = make(map[skillActionKey]int64, 256)
+	}
+	if last, exists := t.recentSkillActionIds[key]; exists {
+		if !key.execute || atMs <= last+120 {
+			return false
+		}
+		t.recentSkillActionIds[key] = atMs
+		return true
+	}
+	t.recentSkillActionIds[key] = atMs
+	t.recentSkillActionOrder = append(t.recentSkillActionOrder, key)
 	if len(t.recentSkillActionOrder) > 256 {
 		oldest := t.recentSkillActionOrder[0]
 		delete(t.recentSkillActionIds, oldest)
@@ -1417,7 +1456,7 @@ func (t *eventPublisher) publishSkillExecutePacket(p *packet.GamePacket) error {
 			return nil
 		}
 		t.recentBossSkillAt[key] = p.At.UnixMilli()
-	} else if !t.acceptSkillAction(action.ActionId) {
+	} else if !t.acceptSkillExecute(p, action) {
 		return nil
 	}
 
@@ -2027,7 +2066,7 @@ func (t *eventPublisher) publishPartyCombatAction(p *packet.GamePacket, pack *pa
 			actionID = pack.CombatActionId
 		}
 		confirmed := publicKpiAction(action) && actionID != 0
-		if confirmed && !t.acceptSkillAction(actionID) {
+		if confirmed && !t.acceptCombatAction(action.EntityId, action.SkillId, actionID) {
 			continue
 		}
 		published := &event.EventSkillAction{EventBase: event.EventBase{EventId: event.EventIdSkillAction, At: p.At.Unix(), Id: id}, SkillId: action.SkillId, SubSkillId: action.SubSkillId, CombatActionId: actionID, AtMs: p.At.UnixMilli(), SourceId: id, IsFallback: !confirmed, IsLocal: false}

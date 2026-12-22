@@ -88,3 +88,55 @@ func strconvSkillID(skillID uint16) string {
 		byte('0' + skillID/10%10), byte('0' + skillID%10),
 	})
 }
+
+func TestEchoCooldownPacketUpdatesBothTimers(t *testing.T) {
+	const id = 59001
+	start := int64(1796904039544)
+	r := newNativeReminderRuntimeForTest(nativeReminderSettings{
+		SkillCooldowns: nativeSkillCooldownSettings{Rules: map[uint16]nativeSkillCooldownRule{id: {SkillID: id, Enabled: true, CooldownSeconds: 5}}},
+		Timeline:       timelineSettings{Enabled: true, Count: 3, Plan: []timelineSkill{{ID: id, Name: "Echo", Key: "Q", Type: "variable", CD: 5}}},
+	}, new([]nativeReminderSoundRequest))
+	r.localID = "1"
+	r.syncTimeline()
+	playTimelineTest(r, id, start)
+	pub := &eventPublisher{localEntityId: 1, lastSentEventAt: time.Now(), pendingEvents: make([]event.IEvent, 0, 8)}
+	send := func(actor uint64, after int64, amount uint32) {
+		t.Helper()
+		p := &packet.GamePacket{Id: actor, Op: packet.OpcodeSkillCooldownReduceAlt, At: time.UnixMilli(start + after),
+			Msg: packet.Message{packet.NewMessageElemInt(1), packet.NewMessageElemShort(id), packet.NewMessageElemInt(amount)}}
+		if err := pub.publishSkillCooldownReducePacket(p); err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range pub.pendingEvents {
+			change := ev.(*event.EventSkillCooldown)
+			if change.Signal != "27070" || change.SkillId != id || change.ReduceMs != amount || change.Reset {
+				t.Fatalf("bad event: %+v", change)
+			}
+			r.onEvent(ev)
+		}
+		pub.pendingEvents = pub.pendingEvents[:0]
+	}
+	check := func(after, want int64) {
+		t.Helper()
+		a, b := r.skillCooldowns[id].ReadyAtMs, r.timelineFrame(start + after).Slots[0].ReadyAtMs
+		if a != start+want || b != a {
+			t.Fatalf("normal=%d timeline=%d expected=%d", a-start, b-start, want)
+		}
+	}
+	send(2, 1000, 1500)
+	check(1000, 5000)
+	send(1, 1687, 1500)
+	check(1687, 3500)
+	send(1, 2766, 1500)
+	check(2766, 2766)
+	playTimelineTest(r, id, start+3565)
+	send(1, 4200, 2000)
+	check(4200, 6565)
+	r.settings.Timeline.Plan[0].Type = "fixed"
+	r.syncTimeline()
+	playTimelineTest(r, id, start+9000)
+	send(1, 10000, 2000)
+	if r.timelineFrame(start + 10000).Slots[0].ReadyAtMs != start+14000 {
+		t.Fatal("fixed cooldown changed")
+	}
+}

@@ -17,7 +17,7 @@ func TestObsExecuteIndependentOfCooldownDedupe(t *testing.T) {
 			p.lastSentEventAt = time.Now()
 			// An earlier fallback consumed this cooldown action ID. It must not
 			// swallow a real animation release, including a later reused token.
-			p.acceptSkillAction(99)
+			p.acceptCombatAction(actor, skill, 99)
 			for i := 0; i < 2; i++ {
 				p.publishObsExecute(&packet.GamePacket{Id: actor, At: time.Unix(100+int64(i)*60, 0), Msg: packet.Message{packet.NewMessageElemShort(skill), packet.NewMessageElemInt(99)}})
 			}

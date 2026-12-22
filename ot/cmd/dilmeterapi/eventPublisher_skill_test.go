@@ -294,8 +294,8 @@ func TestReplayAllPassiveDamageSubtype319Capture(t *testing.T) {
 func newSkillTestPublisher() *eventPublisher {
 	return &eventPublisher{
 		entityCache:            make(entityCache),
-		recentSkillActionIds:   make(map[uint32]struct{}, 256),
-		recentSkillActionOrder: make([]uint32, 0, 256),
+		recentSkillActionIds:   make(map[skillActionKey]int64, 256),
+		recentSkillActionOrder: make([]skillActionKey, 0, 256),
 	}
 }
 
@@ -432,8 +432,7 @@ func TestBeginConnectionEpochResetsOnlyTransientCaptureState(t *testing.T) {
 	publisher.connectionEpoch = 1
 	publisher.localEntityId = 100
 	publisher.localEntityReliable = true
-	publisher.recentSkillActionIds[42] = struct{}{}
-	publisher.recentSkillActionOrder = append(publisher.recentSkillActionOrder, 42)
+	publisher.acceptCombatAction(100, 30008, 42)
 	publisher.entityCache[100] = &entityInfoExtend{
 		EntityInfo: &packet.EntityInfo{Id: 100},
 		characterConditionMap: map[uint32]*packet.EntityCharacterCondition{
@@ -463,25 +462,25 @@ func TestBeginConnectionEpochResetsOnlyTransientCaptureState(t *testing.T) {
 
 func TestAcceptSkillActionDeduplicatesOnlyActionId(t *testing.T) {
 	publisher := newSkillTestPublisher()
-	if !publisher.acceptSkillAction(42) {
+	if !publisher.acceptCombatAction(100, 30008, 42) {
 		t.Fatal("first action id was rejected")
 	}
-	if publisher.acceptSkillAction(42) {
+	if publisher.acceptCombatAction(100, 30008, 42) {
 		t.Fatal("duplicate action id was accepted")
 	}
-	if !publisher.acceptSkillAction(43) {
+	if !publisher.acceptCombatAction(100, 30008, 43) {
 		t.Fatal("different action id was rejected")
 	}
-	if !publisher.acceptSkillAction(0) || !publisher.acceptSkillAction(0) {
+	if !publisher.acceptCombatAction(100, 30008, 0) || !publisher.acceptCombatAction(100, 30008, 0) {
 		t.Fatal("zero action ids should not be deduplicated")
 	}
 
 	for id := uint32(1000); id < 1256; id++ {
-		if !publisher.acceptSkillAction(id) {
+		if !publisher.acceptCombatAction(100, 30008, id) {
 			t.Fatalf("new action id %d was rejected", id)
 		}
 	}
-	if !publisher.acceptSkillAction(42) {
+	if !publisher.acceptCombatAction(100, 30008, 42) {
 		t.Fatal("old action id was not evicted from bounded cache")
 	}
 }

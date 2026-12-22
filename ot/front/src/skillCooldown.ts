@@ -136,6 +136,7 @@ export interface AimReminderOverlayItem {
 }
 
 export interface SkillCooldownOverlayMessage {
+    timeline?: import("./timelineReminder").TimelineFrame;
     revision?: number;
     type: "skill-cooldown-state";
     atMs: number;
@@ -302,6 +303,7 @@ export const BUILTIN_SKILL_COOLDOWN_RULE_DESCRIPTIONS: Readonly<Record<number, s
     27203: "星辰交汇：该技能暴击出现 SLST27203 时，剩余 CD 减少 2 秒。",
     27204: "星辰交汇：该技能暴击出现 SLST27204 时，剩余 CD 减少 3 秒。",
     54306: "双枪精灵武器：暴击时 20% 概率由 27049 重置冲锋射击 CD。",
+    59001: "收到 27070 通知时，按服务器返回的毫秒数减少剩余 CD。",
     59180: "燃魂技能暴击时由 27069 减少自身与格斗连续技的剩余 CD 20%。",
     59181: "燃魂技能暴击时由 27069 减少自身与格斗连续技的剩余 CD 20%。",
     59182: "燃魂技能暴击时由 27069 减少自身与格斗连续技的剩余 CD 20%。",
@@ -959,10 +961,12 @@ export function applySkillCooldownObservation(
     // authoritative technique use.  Treat near-identical timestamps as one
     // observation before applying the weaker damage-fallback rule.
     const cumulative = isCumulativeCooldownSkill(rule.skillId);
-    // These two skills can legitimately be pressed repeatedly while their
-    // cooldown debt is accumulating, so only collapse truly adjacent packets.
-    const duplicateWindowMs = cumulative ? 120 : 1500;
-    if (previous && Math.abs(previous.usedAtMs - usedAtMs) <= duplicateWindowMs) {
+    // Match the native timer for cumulative uses and fast recasts after
+    // readiness or a server reset. Older packets cannot rewind a timer.
+    const readyRecast = action.IsFallback === false && !TECHNIQUE_SKILL_IDS.has(rule.skillId ?? 0)
+        && previous && previous.readyAtMs > 0 && usedAtMs >= previous.readyAtMs;
+    const duplicateWindowMs = cumulative || readyRecast ? 120 : 1500;
+    if (previous && usedAtMs <= previous.usedAtMs + duplicateWindowMs) {
         return previous;
     }
     if (action.IsFallback === true && previous && previous.readyAtMs > usedAtMs) {

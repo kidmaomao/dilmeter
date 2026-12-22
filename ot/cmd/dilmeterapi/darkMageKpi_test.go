@@ -32,6 +32,33 @@ func TestDarkMageRepeatedThunderReleases(t *testing.T) {
 	}
 }
 
+func TestMagicSealRepeatedTargetRestartsCooldown(t *testing.T) {
+	publisher := newSkillTestPublisher()
+	publisher.localEntityId, publisher.lastSentEventAt = 100, time.Now()
+	var sounds []nativeReminderSoundRequest
+	runtime := newNativeReminderRuntimeForTest(nativeReminderSettings{SkillCooldowns: nativeSkillCooldownSettings{
+		Rules: map[uint16]nativeSkillCooldownRule{59045: {SkillID: 59045, Enabled: true, CooldownSeconds: 30}},
+	}}, &sounds)
+	for i, at := range []int64{100000, 132000, 165000} {
+		err := publisher.publishSkillExecutePacket(&packet.GamePacket{Id: 100, Op: packet.OpcodeSkillExecute, At: time.UnixMilli(at),
+			Msg: packet.Message{packet.NewMessageElemShort(59045), packet.NewMessageElemLong(200),
+				packet.NewMessageElemInt(0), packet.NewMessageElemInt(1), packet.NewMessageElemFloat(10), packet.NewMessageElemFloat(20)}})
+		if err != nil || len(publisher.pendingEvents) != i+1 {
+			t.Fatalf("cast %d: %d events, err = %v", i+1, len(publisher.pendingEvents), err)
+		}
+		action, ok := publisher.pendingEvents[i].(*event.EventSkillAction)
+		if !ok || action.IsFallback || !action.IsLocal || action.SkillId != 59045 || action.AtMs != at {
+			t.Fatalf("unexpected release: %#v", action)
+		}
+		runtime.onEvent(action)
+		runtime.onEvent(action) // A duplicate delivery must not restart the timer.
+		timer := runtime.skillCooldowns[59045]
+		if timer.Generation != uint64(i+1) || timer.UsedAtMs != at || timer.ReadyAtMs != at+30000 {
+			t.Fatalf("cast %d: unexpected cooldown %#v", i+1, timer)
+		}
+	}
+}
+
 func TestLightningChainStatePackets(t *testing.T) {
 	on := packet.Message{packet.NewMessageElemInt(814), packet.NewMessageElemInt(1), packet.NewMessageElemLong(200), packet.NewMessageElemFloat(3200)}
 	off := packet.Message{packet.NewMessageElemInt(814), packet.NewMessageElemInt(0)}

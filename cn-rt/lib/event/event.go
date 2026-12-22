@@ -296,7 +296,7 @@ type EventCombatTarget struct {
 
 // EventSkillCooldown reports an authoritative server change to one skill's
 // current cooldown. Reset is used by opcode 27049; ReduceMs is populated by
-// opcode 27069 or a configured SLST astrology critical-hit signal.
+// opcode 27069/27070 or a configured SLST astrology critical-hit signal.
 type EventSkillCooldown struct {
 	EventBase
 	AtMs     int64

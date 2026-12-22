@@ -37,8 +37,8 @@ var logger = util.NewLogger("dilmeterapi")
 var packetLogFilename = ""
 var BuildVariant = "release"
 var AppName = "DilmeterCN"
-var AppVersion = "1.6.13-fix.1"
-var AppDisplayVersion = "1.6.12fix"
+var AppVersion = "1.7.0"
+var AppDisplayVersion = "1.7.0"
 var resourcePackSessionVersion = time.Now().Unix()
 
 func main() {

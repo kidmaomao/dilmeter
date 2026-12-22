@@ -1,3 +1,4 @@
+import { normalizeTimeline, type TimelineSettings } from "./timelineReminder";
 import type { BuffAlertRule } from "@/buffAlert";
 import type { BossMechanicAlertSettings } from "@/bossMechanicAlert";
 import type { DebuffAlertSettings } from "@/debuffAlert";
@@ -7,6 +8,7 @@ import type { EffectTimerSettings } from "@/effectTimer";
 import { normalizeBurstSettings, type BurstSettings } from "./burstReminder";
 
 export interface ReminderProfileSnapshot {
+    timeline?: TimelineSettings;
  burstSettings: BurstSettings;
     buffRules: Record<number, BuffAlertRule>;
     debuffSettings: DebuffAlertSettings;
@@ -68,6 +70,7 @@ export function cloneReminderSnapshot(snapshot: ReminderProfileSnapshot): Remind
         buffRules: cloneRecord(snapshot.buffRules),
         debuffSettings: cloneDebuffSettings(snapshot.debuffSettings),
         aimReminder: cloneAimReminderSettings(snapshot.aimReminder),
+        timeline: normalizeTimeline(snapshot.timeline),
         skillRules: cloneRecord(snapshot.skillRules),
         bossMechanicSettings: cloneBossMechanicSettings(snapshot.bossMechanicSettings),
         effectTimerSettings: cloneEffectTimerSettings(snapshot.effectTimerSettings),
@@ -116,6 +119,7 @@ function sanitizeProfile(
         aimReminder: profile.aimReminder && typeof profile.aimReminder === "object"
             ? profile.aimReminder
             : fallback.aimReminder,
+        timeline: normalizeTimeline(profile.timeline),
         skillRules: profile.skillRules && typeof profile.skillRules === "object" ? profile.skillRules : fallback.skillRules,
         bossMechanicSettings: profile.bossMechanicSettings && typeof profile.bossMechanicSettings === "object"
             ? profile.bossMechanicSettings

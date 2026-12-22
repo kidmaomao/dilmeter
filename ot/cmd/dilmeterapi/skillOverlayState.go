@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 )
@@ -43,7 +44,53 @@ func setSkillOverlayStateAt(data []byte, nowMs int64) bool {
 	return true
 }
 
+func (settings nativeSkillOverlaySettings) playerOverlaysEnabled() bool {
+	return settings.OverlayEnabled || settings.Opacity == 0 // Legacy frames omit both fields.
+}
+
+func mechanicVisible(item nativeBossMechanicOverlayItem, settings nativeSkillOverlaySettings, nowMs int64) bool {
+	if item.EndsAtMs <= nowMs {
+		return false
+	}
+	if item.PreviewExpiresAtMs != 0 {
+		return item.PreviewExpiresAtMs > nowMs
+	}
+	// The runtime already checks the orb's own enabled and countdown switches.
+	return item.Key == "miel-orb" || settings.playerOverlaysEnabled()
+}
+
+// Filter a private copy for drawing and hit testing. An independent countdown
+// or preview must never expose hidden player icons or their drag regions.
+func currentNativeSkillOverlayFrame(nowMs int64) (nativeSkillOverlayMessage, bool) {
+	skillOverlayState.RLock()
+	data := append([]byte(nil), skillOverlayState.data...)
+	skillOverlayState.RUnlock()
+	var message nativeSkillOverlayMessage
+	if json.Unmarshal(data, &message) != nil || !nativeSkillOverlayMessageVisible(message, nowMs) {
+		return nativeSkillOverlayMessage{}, false
+	}
+	applyNativeReminderDragOverride(&message)
+	if !message.Timeline.visible(message.Settings, nowMs) {
+		message.Timeline = nil
+	}
+	message.Mechanics = slices.DeleteFunc(message.Mechanics, func(item nativeBossMechanicOverlayItem) bool {
+		return !mechanicVisible(item, message.Settings, nowMs)
+	})
+	if !message.Settings.playerOverlaysEnabled() {
+		message.Items = slices.DeleteFunc(message.Items, func(item nativeSkillOverlayItem) bool { return item.PreviewExpiresAtMs <= nowMs })
+		message.EffectTimers = slices.DeleteFunc(message.EffectTimers, func(item nativeEffectTimerOverlayItem) bool { return item.PreviewExpiresAtMs <= nowMs })
+		message.StackAlerts = slices.DeleteFunc(message.StackAlerts, func(item nativeBuffStackOverlayItem) bool { return item.PreviewExpiresAtMs <= nowMs })
+		if aim := message.AimReminder; aim != nil && aim.PreviewExpiresAtMs <= nowMs {
+			message.AimReminder = nil
+		}
+	}
+	return message, true
+}
+
 func nativeSkillOverlayMessageVisible(message nativeSkillOverlayMessage, nowMs int64) bool {
+	if message.Timeline.visible(message.Settings, nowMs) {
+		return true
+	}
 	for _, item := range message.Items {
 		if item.PreviewExpiresAtMs > nowMs {
 			return true
@@ -63,7 +110,7 @@ func nativeSkillOverlayMessageVisible(message nativeSkillOverlayMessage, nowMs i
 		}
 	}
 	for _, item := range message.Mechanics {
-		if item.PreviewExpiresAtMs > nowMs {
+		if mechanicVisible(item, message.Settings, nowMs) {
 			return true
 		}
 	}
@@ -71,7 +118,7 @@ func nativeSkillOverlayMessageVisible(message nativeSkillOverlayMessage, nowMs i
 		(target.PreviewEndsAt == 0 || target.PreviewEndsAt > nowMs) {
 		return true
 	}
-	if !message.Settings.OverlayEnabled && message.Settings.Opacity != 0 {
+	if !message.Settings.playerOverlaysEnabled() {
 		return false
 	}
 	if message.AimReminder != nil && (message.AimReminder.PreviewExpiresAtMs == 0 || message.AimReminder.PreviewExpiresAtMs > nowMs) && (message.AimReminder.Active || message.AimReminder.AlwaysVisible) {
@@ -79,11 +126,6 @@ func nativeSkillOverlayMessageVisible(message nativeSkillOverlayMessage, nowMs i
 	}
 	for _, item := range message.EffectTimers {
 		if (item.PreviewExpiresAtMs == 0 || item.PreviewExpiresAtMs > nowMs) && item.Enabled && (item.AlwaysVisible || item.EndsAtMs > nowMs) {
-			return true
-		}
-	}
-	for _, item := range message.Mechanics {
-		if item.EndsAtMs > nowMs {
 			return true
 		}
 	}

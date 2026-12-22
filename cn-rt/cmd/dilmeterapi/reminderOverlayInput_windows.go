@@ -3,7 +3,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"runtime"
@@ -525,17 +524,9 @@ func refreshWebViewReminderHitRegions() {
 		setNativeReminderHitRegions(nil)
 		return
 	}
-	skillOverlayState.RLock()
-	data := append([]byte(nil), skillOverlayState.data...)
-	skillOverlayState.RUnlock()
-	var message nativeSkillOverlayMessage
-	if json.Unmarshal(data, &message) != nil {
-		setNativeReminderHitRegions(nil)
-		return
-	}
-	applyNativeReminderDragOverride(&message)
 	nowMs := time.Now().UnixMilli()
-	if !nativeSkillOverlayMessageVisible(message, nowMs) {
+	message, visible := currentNativeSkillOverlayFrame(nowMs)
+	if !visible {
 		setNativeReminderHitRegions(nil)
 		return
 	}
@@ -547,6 +538,18 @@ func refreshWebViewReminderHitRegions() {
 		if nativeSkillReminderItemVisible(item, nowMs) {
 			regions = append(regions, nativeReminderRegionForSkill(item, iconSize))
 		}
+	}
+	if item := message.Timeline; item != nil {
+		width, height := item.dimensions()
+		dx, dy := item.offset()
+		left, top := item.X+int(math.Round(float64(dx)*dpiScale)), item.Y+int(math.Round(float64(dy)*dpiScale))
+		if item.Result != nil && item.Result.EndsAtMs > nowMs {
+			left += int(math.Round(float64(width-286) * dpiScale / 2))
+			top += int(math.Round(float64(height-64) * dpiScale / 2))
+			width, height = 286, 64
+		}
+		regions = append(regions, nativeReminderHitRegion{Kind: "timeline", ID: "timeline", X: item.X, Y: item.Y, Rect: nativeRect{
+			Left: int32(left), Top: int32(top), Right: int32(left + int(math.Ceil(float64(width)*dpiScale))), Bottom: int32(top + int(math.Ceil(float64(height)*dpiScale)))}})
 	}
 	if aim := message.AimReminder; aim != nil && (aim.PreviewExpiresAtMs == 0 || aim.PreviewExpiresAtMs > nowMs) && (aim.Active || aim.AlwaysVisible) {
 		factor := dpiScale * float64(max(50, min(200, aim.ScalePercent))) / 100

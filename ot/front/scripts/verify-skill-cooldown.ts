@@ -401,6 +401,15 @@ assert.match(
     "the stack prompt preview publishes its position and plays the configured sound",
 );
 
+const quickRule = { skillId: 30102, cooldownSeconds: 1 };
+const fastCast = (at: number, fallback = false) => ({ At: Math.floor(at / 1000), AtMs: at, IsFallback: fallback });
+const quick = applySkillCooldownObservation(quickRule, undefined, fastCast(100_000));
+const quickNext = applySkillCooldownObservation(quickRule, quick, fastCast(101_030));
+assert.equal(quickNext.generation, 2, "a new release after readiness must not be hidden by the CC duplicate window");
+assert.equal(applySkillCooldownObservation(quickRule, quick, fastCast(101_030, true)), quick);
+assert.equal(applySkillCooldownObservation(quickRule, quickNext, fastCast(98_000)), quickNext);
+assert.equal(applySkillCooldownObservation({ ...quickRule, skillId: 58014 }, quick, fastCast(101_030)), quick);
+
 const firstFallback = applySkillCooldownObservation(
     { cooldownSeconds: 30 },
     undefined,

@@ -118,6 +118,12 @@ assert.doesNotMatch(
     /remaining <= 16\.5/,
     "the obsolete 16.5-second orb warning threshold must not return",
 );
+// A background WebView can hold the first keyframe while real time advances.
+const entryAnimation = /@keyframes boss-mechanic-enter\s*\{[\s\S]*?\n\}/.exec(overlaySource)?.[0] ?? "";
+assert.match(overlaySource, /"--boss-mechanic-entry-opacity": item\.key === "miel-orb" && !item\.previewExpiresAtMs \? "1" : undefined/,
+    "the live orb must be visible before its entry animation advances");
+assert.match(entryAnimation, /0%\s*\{\s*opacity:\s*var\(--boss-mechanic-entry-opacity,\s*0\)/,
+    "the first keyframe must respect the orb opacity and retain the usual preview fade");
 const warningAnimation = /@keyframes boss-mechanic-warning\s*\{[\s\S]*?\n\}/.exec(overlaySource)?.[0] ?? "";
 assert.match(
     warningAnimation,

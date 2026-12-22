@@ -106,8 +106,9 @@ func (t *eventPublisher) publishSkillCooldownReducePacket(p *packet.GamePacket) 
 	if err != nil {
 		return err
 	}
+	signal := strconv.FormatUint(uint64(p.Op), 10)
 	for _, reduction := range reductions {
-		t.publishSkillCooldownEvent(p, reduction.SkillID, false, reduction.ReduceMs, "27069")
+		t.publishSkillCooldownEvent(p, reduction.SkillID, false, reduction.ReduceMs, signal)
 	}
 	return nil
 }

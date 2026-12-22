@@ -163,7 +163,7 @@ export type eventSkillCooldown = eventBase & {
     SkillId: number;
     Reset: boolean;
     ReduceMs: number;
-    Signal?: "27049" | "27069" | "SLST" | string;
+    Signal?: "27049" | "27069" | "27070" | "SLST" | string;
 }
 
 export type eventMessageBox = eventBase & {
