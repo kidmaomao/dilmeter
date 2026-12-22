@@ -5,8 +5,8 @@
 - 独立项目：`noginogi-downloads`，团队 `kidmaomao`。
 - Site ID：`417f8316-8d53-48cf-bd10-664f86b9bbd2`。
 - 首次生产部署：`6ad3987db77bb46491b15d30`（2026-10-17）。
-- 当前生产部署为 [`6b260b8b7bfe3dd935ba18de`](https://app.netlify.com/projects/noginogi-downloads/deploys/6b260b8b7bfe3dd935ba18de)（2026-12-19，CN、RT 和 OT 1.6.12fix）。
-- 本次发布目录为 `artifacts/netlify-mirror-1612fix`，脚本默认目录为 `artifacts/netlify-download-mirror`。部署时仅包含 9 个页面、样式、脚本、图标和路由文件。
+- 当前生产部署为 [`6b29d67014613ca74c090935`](https://app.netlify.com/projects/noginogi-downloads/deploys/6b29d67014613ca74c090935)（2026-12-22，CN、RT 和 OT 1.7.0）。
+- 本次发布目录为 `artifacts/netlify-mirror-170`，脚本默认目录为 `artifacts/netlify-download-mirror`。部署时仅包含 9 个页面、样式、脚本、图标和路由文件。
 
 ## 更新
 
