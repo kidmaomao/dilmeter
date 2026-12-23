@@ -577,7 +577,9 @@ func refreshWebViewReminderHitRegions() {
 		}
 		factor := dpiScale * float64(max(50, min(200, item.ScalePercent))) / 100
 		baseWidth, baseHeight := 292, 64
-		if item.Orientation == "vertical" {
+		if item.Key == festivalFoodKey {
+			baseWidth, baseHeight = 76, 94
+		} else if item.Orientation == "vertical" {
 			baseWidth, baseHeight = 72, 220
 		}
 		width, height := max(36, int(math.Ceil(float64(baseWidth)*factor))), max(32, int(math.Ceil(float64(baseHeight)*factor)))

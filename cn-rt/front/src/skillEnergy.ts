@@ -16,5 +16,6 @@ export function energyReminderReady(id: number, state: SkillEnergyState | undefi
     // Dark energy is a usability gate, so legacy/custom warning thresholds
     // must never announce the skill before its gauge is full.
     const requiredPercent = id === DARK_ENERGY_SKILL_ID || isSpiritAwakeningSkill(id) ? 100 : threshold;
-    return Boolean(state?.Active && state.Percent >= requiredPercent && (id !== DARK_ENERGY_SKILL_ID || (cooldown && cooldown.usedAtMs > 0 && cooldown.readyAtMs <= now)));
+    const cooling = id === DARK_ENERGY_SKILL_ID && cooldown && cooldown.usedAtMs > 0 && cooldown.readyAtMs > now;
+    return Boolean(state?.Active && state.Percent >= requiredPercent && !cooling);
 }

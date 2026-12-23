@@ -26,6 +26,7 @@ const (
 	EventIdLocalRegion      EventId = 27
 	EventIdPartyRoster      EventId = 26
 	EventIdBossSkillCast    EventId = 28
+	EventIdFestivalFood     EventId = 29
 )
 
 const (
@@ -68,6 +69,19 @@ type EventBossSkillCast struct {
 	EventBase
 	SkillId uint16
 	AtMs    int64
+}
+
+// EventFestivalFood contains only the normalized local meal signal.
+type EventFestivalFood struct {
+	EventBase
+	SelfPlaced      bool `json:",omitempty"`
+	SecondBiteHint  bool `json:",omitempty"`
+	BaseSeconds     int  `json:",omitempty"`
+	AtMs            int64
+	Kind            string
+	StartedMs       int64 `json:",omitempty"`
+	DurationSeconds int   `json:",omitempty"`
+	Estimated       bool  `json:",omitempty"`
 }
 
 type EventEntityDisappear struct {

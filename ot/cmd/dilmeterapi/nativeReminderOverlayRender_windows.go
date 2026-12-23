@@ -513,16 +513,14 @@ func drawNativeSkillReminderItem(canvas *image.RGBA, item nativeSkillOverlayItem
 				label = "待充能数据"
 			}
 		} else if item.SkillID == darkEnergySkillID {
-			if !item.CooldownObserved {
-				label += "\nCD待观测"
-			} else if item.ReadyAtMs > nowMs {
+			if item.UsedAtMs > 0 && item.ReadyAtMs > nowMs {
 				label += fmt.Sprintf("\nCD %ds", int(math.Ceil(float64(item.ReadyAtMs-nowMs)/1000)))
 			} else {
 				label += "\nCD已好"
 			}
 		}
 	}
-	// A full gauge alone must not look usable while CD is running or unknown.
+	// A full gauge alone must not look usable while CD is running.
 	if item.EnergyGate && item.SkillID == darkEnergySkillID && !item.EnergyReady {
 		fillNativeOverlayRect(canvas, renderRect.Inset(1), color.RGBA{A: 165})
 	}

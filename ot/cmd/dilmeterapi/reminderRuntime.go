@@ -125,25 +125,28 @@ type nativeAimReminderSettings struct {
 }
 
 type nativeSkillCooldownRule struct {
-	SkillID                   uint16  `json:"skillId"`
-	Name                      string  `json:"name"`
-	IconURL                   string  `json:"iconUrl"`
-	Enabled                   bool    `json:"enabled"`
-	BarOnly                   bool    `json:"barOnly,omitempty"`
-	CooldownSeconds           float64 `json:"cooldownSeconds"`
-	ShortCooldownSeconds      float64 `json:"shortCooldownSeconds"`
-	CumulativeCooldownSeconds float64 `json:"cumulativeCooldownSeconds"`
-	AlwaysVisible             bool    `json:"alwaysVisible"`
-	ShowEnergyPercent         *bool   `json:"showEnergyPercent,omitempty"`
-	OwnerMode                 string  `json:"ownerMode"`
-	SoundMode                 string  `json:"soundMode"`
-	CustomSoundID             string  `json:"customSoundId"`
-	FullEnergyMode            string  `json:"fullEnergyMode,omitempty"`
-	ProgressThresholdPercent  float64 `json:"progressThresholdPercent"`
-	QuantityThreshold         float64 `json:"quantityThreshold"`
-	ScalePercent              int     `json:"scalePercent"`
-	X                         int     `json:"x"`
-	Y                         int     `json:"y"`
+	SkillID                      uint16   `json:"skillId"`
+	Name                         string   `json:"name"`
+	IconURL                      string   `json:"iconUrl"`
+	Enabled                      bool     `json:"enabled"`
+	BarOnly                      bool     `json:"barOnly,omitempty"`
+	CooldownSeconds              float64  `json:"cooldownSeconds"`
+	ShortCooldownSeconds         float64  `json:"shortCooldownSeconds"`
+	CumulativeCooldownSeconds    float64  `json:"cumulativeCooldownSeconds"`
+	AlwaysVisible                bool     `json:"alwaysVisible"`
+	ShowEnergyPercent            *bool    `json:"showEnergyPercent,omitempty"`
+	OwnerMode                    string   `json:"ownerMode"`
+	SoundMode                    string   `json:"soundMode"`
+	CustomSoundID                string   `json:"customSoundId"`
+	FullEnergyMode               string   `json:"fullEnergyMode,omitempty"`
+	ProgressThresholdPercent     float64  `json:"progressThresholdPercent"`
+	QuantitySoundThreshold       float64  `json:"quantitySoundThreshold,omitempty"`
+	QuantitySoundDelaySeconds    *float64 `json:"quantitySoundDelaySeconds,omitempty"`
+	QuantitySoundCooldownSeconds *float64 `json:"quantitySoundCooldownSeconds,omitempty"`
+	QuantityThreshold            float64  `json:"quantityThreshold"`
+	ScalePercent                 int      `json:"scalePercent"`
+	X                            int      `json:"x"`
+	Y                            int      `json:"y"`
 }
 
 type nativeBossMechanicSettings struct {
@@ -179,7 +182,8 @@ type nativeMielShardHealthPhases struct {
 }
 
 type nativeEffectTimerSettings struct {
-	Rules map[string]nativeEffectTimerRule `json:"rules"`
+	FestivalFood festivalFoodSettings             `json:"festivalFood"`
+	Rules        map[string]nativeEffectTimerRule `json:"rules"`
 }
 
 type nativeEffectTimerRule struct {
@@ -322,7 +326,9 @@ type nativeEffectTimerRuntime struct {
 }
 
 type nativeReminderRuntime struct {
+	festivalFood       festivalFoodState
 	timeline           *timelineRun
+	timelineIgnitionAt int64
 	scoreReminders     map[string]*scoreReminder
 	scoreCues          map[string]*scoreReminder
 	bossSkills         bossSkillRuntime
@@ -447,7 +453,7 @@ func (runtime *nativeReminderRuntime) loop() {
 			runtime.syncTimeline()
 			nextToah := runtime.settings.SkillCooldowns.Rules[toahSkillID]
 			// Preserve the quantity and silently re-evaluate edited thresholds.
-			runtime.dorcha.Below = runtime.dorcha.Observed && runtime.dorcha.Quantity < nativeDorchaThreshold(runtime.settings.SkillCooldowns.Rules[dorchaMasterySkillID].QuantityThreshold)
+			runtime.syncDorchaSettings()
 			runtime.settingsMu.Unlock()
 			if previousToah.ProgressThresholdPercent != nextToah.ProgressThresholdPercent {
 				runtime.toahThresholdReached = false
@@ -525,9 +531,14 @@ func (runtime *nativeReminderRuntime) onEvent(current event.IEvent) {
 	defer runtime.observePartyEvent(current)
 	defer runtime.observeBossSkillEvent(current)
 	switch value := current.(type) {
+	case *event.EventFestivalFood:
+		if value.Id != "" && value.Id == runtime.localID {
+			runtime.festivalFood.observe(value)
+		}
 	case *event.EventLocalEntity:
 		if value.Reset || value.Id != runtime.localID {
 			runtime.timeline = nil
+			runtime.timelineIgnitionAt = 0
 			runtime.brontasPosition = nativeBrontasPosition{}
 			runtime.brontasRocks = nil
 			runtime.clearBrontasLiveRays()
@@ -535,6 +546,7 @@ func (runtime *nativeReminderRuntime) onEvent(current event.IEvent) {
 			runtime.perlon = nativePerlonRuntime{}
 			runtime.clearGreenCurtain()
 			runtime.dorcha = dorchaQuantityState{}
+			runtime.festivalFood = festivalFoodState{}
 			runtime.darkEnergy = event.EventSkillEnergy{}
 			runtime.spiritEnergy = nil
 			runtime.energyReady = nil
@@ -674,7 +686,7 @@ func (runtime *nativeReminderRuntime) onEvent(current event.IEvent) {
 				}
 			case dorchaStatID:
 				if value.Private && value.Id == runtime.localID {
-					runtime.observeDorchaQuantity(stat.Value, nativeEventAtMs(value.At, 0))
+					runtime.observeDorchaQuantity(stat.Value, nativeEventAtMs(value.At, value.AtMs))
 				}
 			}
 		}
@@ -912,6 +924,7 @@ func (runtime *nativeReminderRuntime) evaluate(now time.Time) {
 	runtime.evaluateDebuffs(now)
 	runtime.evaluateSkillCooldowns(now)
 	runtime.evaluateEnergySkills(now)
+	runtime.evaluateDorchaSound(now.UnixMilli())
 	runtime.evaluateBossMechanics(now)
 	runtime.evaluateBossSkillReminders(now)
 	runtime.publishNativeSkillState(now)
@@ -1976,6 +1989,9 @@ func (runtime *nativeReminderRuntime) publishNativeSkillState(now time.Time) {
 	}
 	targetHealth := runtime.selectedTargetHealth()
 	effectTimers := make([]nativeEffectTimerOverlayItem, 0, len(runtime.settings.EffectTimers.Rules))
+	if meal, ok := runtime.festivalFood.overlay(runtime.settings.EffectTimers.FestivalFood, nowMs); ok {
+		effectTimers = append(effectTimers, meal)
+	}
 	for key, rule := range runtime.settings.EffectTimers.Rules {
 		if !rule.Enabled {
 			continue
@@ -2149,6 +2165,9 @@ type nativeTargetHealthOverlayItem struct {
 }
 
 type nativeEffectTimerOverlayItem struct {
+	SecondBiteHint     bool    `json:"secondBiteHint,omitempty"`
+	EchoHintSeconds    int     `json:"echoHintSeconds,omitempty"`
+	Estimated          bool    `json:"estimated,omitempty"`
 	PreviewExpiresAtMs int64   `json:"previewExpiresAtMs,omitempty"`
 	Key                string  `json:"key"`
 	Enabled            bool    `json:"enabled"`
@@ -2523,7 +2542,11 @@ func normalizeNativeReminderSettings(settings nativeReminderSettings) nativeRemi
 		} else if rule.FullEnergyMode != "once" {
 			rule.FullEnergyMode = "hold"
 		}
-		rule.QuantityThreshold = nativeDorchaThreshold(rule.QuantityThreshold)
+		if id == dorchaMasterySkillID {
+			rule.normalizeDorcha()
+		} else {
+			rule.QuantityThreshold = nativeDorchaThreshold(rule.QuantityThreshold)
+		}
 		rule.ScalePercent = nativeDorchaScalePercent(rule.ScalePercent)
 		rule.SoundMode = nativeSkillSoundMode(rule.SoundMode)
 		rule.OwnerMode = nativeSkillOwnerMode(rule.OwnerMode)
@@ -2617,12 +2640,13 @@ func normalizeNativeReminderSettings(settings nativeReminderSettings) nativeRemi
 		}
 		settings.BossMechanics.Rules[key] = rule
 	}
+	settings.EffectTimers.FestivalFood.normalize()
 	if settings.EffectTimers.Rules == nil {
 		settings.EffectTimers.Rules = make(map[string]nativeEffectTimerRule)
 	}
 	for storedKey, rule := range settings.EffectTimers.Rules {
 		key := strings.TrimSpace(storedKey)
-		if key == "" || (rule.SourceType == "skill" && rule.SourceID == 0) {
+		if key == "" || key == festivalFoodKey || (rule.SourceType == "skill" && rule.SourceID == 0) {
 			delete(settings.EffectTimers.Rules, storedKey)
 			continue
 		}

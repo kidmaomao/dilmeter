@@ -124,8 +124,9 @@ func (runtime *nativeReminderRuntime) evaluateEnergySkills(now time.Time) {
 		if id == darkEnergySkillID || packet.IsSpiritAwakeningSkill(id) {
 			threshold = 100
 		}
-		ready := rule.Enabled && active && observed && progress >= threshold &&
-			(id != darkEnergySkillID || (cd.UsedAtMs > 0 && cd.ReadyAtMs <= now.UnixMilli()))
+		// No recorded Ignition cast means the first full gauge is usable.
+		cooling := id == darkEnergySkillID && cd.UsedAtMs > 0 && cd.ReadyAtMs > now.UnixMilli()
+		ready := rule.Enabled && active && observed && progress >= threshold && !cooling
 		if ready && !runtime.energyReady[id] {
 			// CD can finish long before the gauge fills. Time the reminder
 			// from the first observation where both requirements are met.

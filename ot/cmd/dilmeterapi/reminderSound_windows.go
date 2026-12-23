@@ -3,6 +3,7 @@
 package main
 
 import (
+	"strings"
 	"sync"
 	"time"
 )
@@ -14,11 +15,32 @@ var nativeBossSoundQueue = make(chan nativeReminderSoundRequest, 8)
 var nativeReminderSoundWorkerOnce sync.Once
 var nativeBossSoundWorkerOnce sync.Once
 
+// Timeline cues are tied to the current frame. Never queue them behind a
+// voice line, or let rapid casts delay a boss or ordinary skill warning.
+var timelineSoundBusy = make(chan struct{}, 1)
+
 func queueNativeReminderSound(request nativeReminderSoundRequest) bool {
 	if request.Volume <= 0 {
 		return false
 	}
 	request.EnqueuedAtMs = time.Now().UnixMilli()
+	if strings.HasPrefix(request.Kind, "timeline-") {
+		if traySoundMuted.Load() {
+			return false
+		}
+		select {
+		case timelineSoundBusy <- struct{}{}:
+			go func() {
+				defer func() { <-timelineSoundBusy }()
+				if err := playBuffSound(request.Kind, request.Volume, request.SoundID); err != nil {
+					logger.Println("timeline cue failed:", err)
+				}
+			}()
+			return true
+		default:
+			return false
+		}
+	}
 	if request.Tornado {
 		return enqueueTornadoSound(request, false)
 	}

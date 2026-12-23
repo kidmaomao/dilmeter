@@ -22,6 +22,7 @@ const (
 
 type eventPublisher struct {
 	sync.Mutex
+	festivalTracker festivalFoodTracker
 
 	// non-mutable
 	ctx         context.Context
@@ -149,10 +150,12 @@ func (t *eventPublisher) loop() {
 					logger.Println("* msg", i, msg.Type(), msg.String())
 				}
 			}
+			t.observeFestivalFoodPacket(p)
 			t.publishPerlonPacket(p)
 			switch p.Op {
 			case packet.OpcodeNotice:
 				t.publishScoreNotice(p)
+				t.publishFestivalFoodNotice(p)
 			case 21200, 21201, 37011:
 				t.publishScoreCue(p)
 			}
@@ -1152,6 +1155,7 @@ func (t *eventPublisher) beginConnectionEpoch(epoch uint64, at time.Time) {
 	t.connectionEpoch = epoch
 	t.entityCache = make(entityCache)
 	t.localEntityId = 0
+	t.festivalTracker = festivalFoodTracker{}
 	t.localEntityReliable = false
 	t.activeAimSkillID = 0
 	t.activeAimTargetID = 0
@@ -1291,6 +1295,7 @@ func (t *eventPublisher) updateLocalEntityId(candidate uint64) (uint64, bool, bo
 		return resolved, reliable, false
 	}
 
+	t.festivalTracker.bind(t.localEntityId, resolved)
 	t.localEntityId = resolved
 	t.localEntityReliable = reliable
 	t.perlonTarget = perlonTornadoTarget{}
@@ -1337,6 +1342,7 @@ func (t *eventPublisher) reconcileLocalEntityInfo(entity *packet.EntityInfo) (ui
 		return resolved, true, false
 	}
 
+	t.festivalTracker.bind(t.localEntityId, resolved)
 	t.localEntityId = resolved
 	t.localEntityReliable = true
 	t.perlonTarget = perlonTornadoTarget{}

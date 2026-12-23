@@ -11,7 +11,9 @@ try {
     assert.equal(holyEnergyState({Metadata:'MCNPGV:f:NaN;'}),undefined);
     const full={Percent:100,Active:true}, cd={usedAtMs:1000,readyAtMs:31000};
     assert.equal(energyReminderReady(59047,full,100,cd,30000),false);
-    assert.equal(energyReminderReady(59047,full,100,undefined,32000),false);
+    assert.equal(energyReminderReady(59047,full,100,undefined,32000),true);
+    assert.equal(energyReminderReady(59047,full,100,{usedAtMs:0,readyAtMs:0},32000),true);
+    assert.equal(energyReminderReady(59047,undefined,100,undefined,32000),false);
     assert.equal(energyReminderReady(59047,full,100,cd,31000),true);
     assert.equal(energyReminderReady(59047,{Percent:95,Active:true},100,cd,32000),false);
     assert.equal(energyReminderReady(59085,full,100,undefined,32000),true);
@@ -35,13 +37,14 @@ try {
         for (const threshold of [0, 80, 95, 100]) {
             assert.equal(energyReminderReady(59047, { Percent: 95, Active: true }, threshold, darkCooldown, 130_000), false, 'ready CD cannot bypass partial energy');
             assert.equal(energyReminderReady(59047, { Percent: 100, Active: true }, threshold, darkCooldown, 129_999), false, 'full energy cannot bypass CD');
-            assert.equal(energyReminderReady(59047, { Percent: 100, Active: true }, threshold, undefined, 130_000), false, 'unobserved CD is not ready');
+            assert.equal(energyReminderReady(59047, { Percent: 100, Active: true }, threshold, undefined, 130_000), true, 'first full gauge is ready');
+            assert.equal(energyReminderReady(59047, { Percent: 99.99, Active: true }, threshold, undefined, 130_000), false, 'first partial gauge is not ready');
             assert.equal(energyReminderReady(59047, { Percent: 100, Active: false }, threshold, darkCooldown, 130_000), false, 'inactive gauge is not ready');
             assert.equal(energyReminderReady(59047, { Percent: 100, Active: true }, threshold, darkCooldown, 130_000), true, 'both gates ready at the exact CD boundary');
         }
     }
     assert.equal(energyReminderReady(59085, { Percent: 95, Active: true }, 95, undefined, 130_000), true, 'holy-energy warning threshold stays configurable');
-    console.log('dark energy requires full charge and observed CD regardless of digits or legacy threshold');
+    console.log('dark energy requires full charge, plus cooldown after the first cast');
     const { buildEventSnapshot } = await server.ssrLoadModule('/src/worker/buildEventSnapshot.ts');
     const { ActorManager } = await server.ssrLoadModule('/src/eventActor.ts');
     const { DamageCollectorManager } = await server.ssrLoadModule('/src/actionCollector.ts');

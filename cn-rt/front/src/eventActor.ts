@@ -71,6 +71,7 @@ export class ActorManager {
     private lastHealthMap: Record<string, number> = {};
     public skillEnergy: Record<string, Record<number, protocols.eventSkillEnergy>> = {};
     public localEntityId = "";
+    public festivalFood?: import("./festivalFood").FoodSignal;
     public localEntityReliable = false;
     /** Entity explicitly selected by the local player; empty means no target. */
     public selectedTargetId = "";
@@ -96,6 +97,13 @@ export class ActorManager {
         recordFrenzySignal(event, this.arcanaSignals);
         this.eventVersion += 1;
         if (event.EventId === eventIdMusicPerformance) return;
+        if (event.EventId === protocols.eventIdFestivalFood) {
+            const meal = event as protocols.eventBase & import("./festivalFood").FoodSignal;
+            if (meal.Id && meal.Id === this.localEntityId && meal.AtMs >= (this.festivalFood?.AtMs ?? 0)) {
+                this.festivalFood = meal;
+            }
+            return;
+        }
         if (event.EventId === protocols.eventIdSkillCooldown) {
             this.skillCooldowns.push(event as protocols.eventSkillCooldown);
             return;
@@ -124,7 +132,10 @@ export class ActorManager {
                     if (id && id !== "0") this.resetKpiActor(id, local.At);
                 }
             }
-            if (local.Reset || local.Id !== this.localEntityId) this.skillEnergy = {};
+            if (local.Reset || local.Id !== this.localEntityId) {
+                this.skillEnergy = {};
+                this.festivalFood = undefined;
+            }
             if (local.Reset) {
                 this.resetLiveSession(local.At);
             }

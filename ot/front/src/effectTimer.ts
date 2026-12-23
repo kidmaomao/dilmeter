@@ -18,7 +18,34 @@ export interface EffectTimerRule {
     y: number;
 }
 
+export const FESTIVAL_FOOD_KEY = "festival-food";
+export interface FestivalFoodSettings {
+    manual: boolean;
+    echoSeconds: number;
+    enabled: boolean;
+    minutes: number;
+    x: number;
+    y: number;
+    scalePercent: number;
+}
+
+export function normalizeFestivalFood(value?: Partial<FestivalFoodSettings> & { assumeEcho?: boolean }): FestivalFoodSettings {
+    const minutes = clampInteger(value?.minutes, 5, 1440, 20);
+    // The old presets migrate to automatic recognition. Keep custom timers.
+    const manual = value?.manual ?? ![20, 30].includes(minutes);
+    return {
+        manual,
+        echoSeconds: clampInteger(value?.echoSeconds ?? (value?.assumeEcho ? 600 : 0), 0, 600, 0),
+        enabled: value?.enabled === true,
+        minutes: manual ? minutes : 30,
+        x: clampInteger(value?.x, -32_000, 32_000, 600),
+        y: clampInteger(value?.y, -32_000, 32_000, 260),
+        scalePercent: clampInteger(value?.scalePercent, 50, 200, 100),
+    };
+}
+
 export interface EffectTimerSettings {
+    festivalFood?: FestivalFoodSettings;
     rules: Record<string, EffectTimerRule>;
 }
 
@@ -29,7 +56,11 @@ export interface EffectTimerRuntime {
     targetId: string;
 }
 
-export interface EffectTimerOverlayItem extends EffectTimerRuntime, EffectTimerRule {
+export interface EffectTimerOverlayItem extends EffectTimerRuntime, Omit<EffectTimerRule, "sourceType"> {
+    sourceType: EffectTimerSourceType | typeof FESTIVAL_FOOD_KEY;
+    estimated?: boolean;
+    secondBiteHint?: boolean;
+    echoHintSeconds?: number;
     previewExpiresAtMs?: number;
     iconUrl: string;
 }
@@ -60,31 +91,35 @@ export function endTransformationEffectTimers(
     return changed;
 }
 
-export function loadEffectTimerSettings(): EffectTimerSettings {
+type LoadedEffectTimers = EffectTimerSettings & { festivalFood: FestivalFoodSettings };
+
+export function loadEffectTimerSettings(): LoadedEffectTimers {
     try {
         return normalizeEffectTimerSettings(JSON.parse(localStorage.getItem(EFFECT_TIMER_STORAGE_KEY) || "null"));
     } catch {
-        return { rules: {} };
+        return normalizeEffectTimerSettings(null);
     }
 }
 
 export function saveEffectTimerSettings(settings: EffectTimerSettings): void {
     const normalized = normalizeEffectTimerSettings(settings);
     settings.rules = normalized.rules;
+    settings.festivalFood = normalized.festivalFood;
     localStorage.setItem(EFFECT_TIMER_STORAGE_KEY, JSON.stringify(normalized));
 }
 
-export function normalizeEffectTimerSettings(value: unknown): EffectTimerSettings {
+export function normalizeEffectTimerSettings(value: unknown): LoadedEffectTimers {
+    const festivalFood = normalizeFestivalFood((value as EffectTimerSettings | undefined)?.festivalFood);
     const source = value && typeof value === "object" && "rules" in value
         ? (value as { rules?: unknown }).rules
         : undefined;
     const rules: Record<string, EffectTimerRule> = {};
-    if (!source || typeof source !== "object") return { rules };
+    if (!source || typeof source !== "object") return { rules, festivalFood };
     for (const [rawKey, rawRule] of Object.entries(source as Record<string, unknown>)) {
         if (!rawRule || typeof rawRule !== "object") continue;
         const rule = rawRule as Partial<EffectTimerRule>;
         const key = sanitizeText(rule.key || rawKey, 80);
-        if (!key) continue;
+        if (!key || key === FESTIVAL_FOOD_KEY) continue;
         rules[key] = {
             key,
             enabled: rule.enabled !== false,
@@ -101,7 +136,7 @@ export function normalizeEffectTimerSettings(value: unknown): EffectTimerSetting
             y: clampInteger(rule.y, -32_000, 32_000, 260),
         };
     }
-    return { rules };
+    return { rules, festivalFood };
 }
 
 export function makeEffectTimerRule(index = 0): EffectTimerRule {

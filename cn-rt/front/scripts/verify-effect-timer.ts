@@ -1,6 +1,85 @@
 import { strict as assert } from "node:assert";
 import { readFile } from "node:fs/promises";
-import { normalizeEffectTimerSettings, endTransformationEffectTimers, type EffectTimerRuntime } from "../src/effectTimer.ts";
+import { normalizeFestivalFood, normalizeEffectTimerSettings, endTransformationEffectTimers, type EffectTimerRuntime } from "../src/effectTimer.ts";
+
+import { foodCallout, foodClock, foodPreview, foodRemaining, foodStage, foodThresholds, foodTimer } from "../src/festivalFood.ts";
+
+const initialFood = normalizeEffectTimerSettings(null).festivalFood;
+assert.deepEqual(initialFood, { enabled: false, manual: false, echoSeconds: 0, minutes: 30, x: 600, y: 260, scalePercent: 100 });
+const food = normalizeEffectTimerSettings({
+    rules: { "festival-food": { name: "collision" } },
+    festivalFood: { enabled: true, minutes: 30, x: 120, y: -31, scalePercent: 300 },
+});
+assert.deepEqual(food.festivalFood, { enabled: true, manual: false, echoSeconds: 0, minutes: 30, x: 120, y: -31, scalePercent: 200 });
+assert.deepEqual(food.rules, {});
+const auto = food.festivalFood;
+const shared = { Kind: "applied" as const, AtMs: 1000, DurationSeconds: 1200, BaseSeconds: 1200, Estimated: true };
+assert.equal(foodTimer(auto, shared, 1000)?.estimated, true);
+assert.equal(foodTimer({ ...auto, echoSeconds: 600 }, shared, 1000)?.durationSeconds, 1200);
+assert.equal(foodTimer({ ...auto, echoSeconds: 600 }, { ...shared, Estimated: false }, 1000)?.durationSeconds, 1200);
+assert.equal(foodTimer(auto, { ...shared, Estimated: false, DurationSeconds: 2400 }, 1000)?.durationSeconds, 2400);
+assert.equal(foodTimer({ ...auto, manual: true, minutes: 40 }, shared, 1000)?.durationSeconds, 2400);
+const revised = { ...shared, Kind: "revised" as const, AtMs: 1146000, StartedMs: 1000, DurationSeconds: 1800 };
+assert.equal(foodTimer(auto, revised, 1146000)?.endsAtMs, 1201000);
+assert.equal(foodTimer({ ...auto, echoSeconds: 600 }, revised, 1146000)?.endsAtMs, 1201000);
+assert.equal(foodTimer({ ...auto, manual: true, minutes: 20 }, revised, 1146000)?.endsAtMs, 1201000);
+const first = { Kind: "applied" as const, AtMs: 1000, DurationSeconds: 1800, Estimated: true, SecondBiteHint: true };
+const withEcho = { ...auto, echoSeconds: 600 };
+assert.equal(normalizeFestivalFood({ assumeEcho: true }).echoSeconds, 600);
+assert.equal(normalizeFestivalFood({ echoSeconds: 999 }).echoSeconds, 600);
+assert.equal(normalizeFestivalFood({ echoSeconds: -10 }).echoSeconds, 0);
+assert.equal(normalizeFestivalFood({ echoSeconds: 135 }).echoSeconds, 135);
+assert.equal(normalizeFestivalFood({ assumeEcho: true, echoSeconds: 0 }).echoSeconds, 0);
+assert.equal(foodTimer(auto, first, 1000)?.durationSeconds, 1800);
+const initial = foodTimer(withEcho, first, 1000)!;
+assert.equal(initial.endsAtMs, 1801000);
+assert.deepEqual(foodCallout(initial, 1000), { bite: true, echo: 600 });
+assert.deepEqual(foodCallout(initial, 6000), { bite: true });
+assert.deepEqual(foodCallout(foodTimer(auto, first, 1000)!, 1000), { bite: true, echo: 0 });
+assert.equal(foodCallout(foodTimer(withEcho, { ...shared, Estimated: false }, 1000)!, 1000), undefined);
+assert.equal(foodTimer(withEcho, { ...revised, Estimated: false }, 1146000)?.endsAtMs, 1801000);
+assert.equal(foodTimer(withEcho, shared, 1201000), undefined);
+assert.equal(foodTimer(withEcho, { ...first, Kind: "expiring" }, 1000)?.endsAtMs, 61000);
+assert.equal(foodCallout(initial, 11000), undefined);
+assert.equal(foodTimer(withEcho, { ...first, SelfPlaced: true }, 1000)?.secondBiteHint, false);
+assert.equal(foodTimer(withEcho, { ...first, Kind: "expiring" }, 1000)?.echoHintSeconds, 0);
+assert.equal(foodTimer({ ...withEcho, manual: true, minutes: 20 }, first, 1000)?.durationSeconds, 1200);
+assert.equal(foodTimer({ ...withEcho, echoSeconds: 150 }, shared, 1000)?.durationSeconds, 1200);
+assert.equal(foodTimer({ ...withEcho, echoSeconds: 150 }, revised, 1146000)?.durationSeconds, 1200);
+assert.equal(foodTimer(withEcho, { ...first, Estimated: false, DurationSeconds: 2400 }, 1000)?.echoHintSeconds, 0);
+assert.equal(foodPreview(withEcho, -2, 10000000).secondBiteHint, true);
+assert.equal(foodPreview(withEcho, -2, 10000000).durationSeconds, 1800);
+for (const minutes of [20, 30] as const) {
+    const config = { ...initialFood, enabled: true, manual: true, minutes };
+    const thresholds = foodThresholds(minutes);
+    assert.deepEqual(thresholds, minutes === 20 ? [1200,900,600,300,60] : [1800,1350,900,450,60]);
+    const now = 9_000_000;
+    const cycle = foodPreview(config, -1, now);
+    for (const [i, seconds] of thresholds.entries()) {
+        const preview = foodPreview(config, i, now);
+        assert.equal(preview.endsAtMs, now + seconds * 1000);
+        assert.equal(foodStage(seconds, minutes * 60), i);
+        assert.equal(foodStage(foodRemaining(cycle, now + 1500 * i), minutes * 60), i);
+        if (i > 0) assert.equal(foodStage(seconds + .001, minutes * 60), i - 1);
+    }
+    assert.equal(foodTimer(config,{Kind:"applied", AtMs:now},now)?.endsAtMs,now+minutes*60000);
+    assert.equal(foodTimer(config,{Kind:"expiring", AtMs:now},now)?.endsAtMs,now+60000);
+    assert.equal(foodTimer(config,{Kind:"removed", AtMs:now},now),undefined);
+    assert.equal(foodTimer(config,{Kind:"expiring", AtMs:now},now+60000),undefined);
+}
+assert.equal(foodClock(59.01), "1:00");
+assert.equal(foodClock(.01), "0:01");
+assert.equal(foodClock(1350), "22:30");
+assert.equal(foodClock(5400), "1:30:00");
+assert.equal(foodClock(3599), "59:59");
+assert.equal(foodClock(86400), "24:00:00");
+assert.deepEqual(foodThresholds(90), [5400,1800,1200,600,60]);
+for (const [seconds, stage] of [[5400,0],[1801,0],[1800.001,0],[1800,1],[1200,2],[600,3],[60,4]]) {
+    assert.equal(foodStage(seconds, 5400), stage);
+}
+const longMeal = normalizeEffectTimerSettings({ festivalFood: { enabled: true, minutes: 90 } }).festivalFood;
+assert.equal(foodTimer(longMeal, {Kind: "applied", AtMs: 1000}, 1000)?.endsAtMs, 5401000);
+assert.equal(foodPreview(longMeal, 0, 10_000_000).durationSeconds, 5400);
 
 const settings = normalizeEffectTimerSettings({
     rules: {

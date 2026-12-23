@@ -1,6 +1,6 @@
 import { DARK_ENERGY_SKILL_ID, isEnergySkill, isSpiritAwakeningSkill } from "./skillEnergy";
 import type { EffectTimerOverlayItem } from "./effectTimer";
-import { DEFAULT_DORCHA_THRESHOLD, normalizeDorchaThreshold, normalizeDorchaScalePercent } from "./dorcha";
+import { dorchaRuleFields, normalizeDorchaScalePercent } from "./dorcha";
 
 export type FullEnergyMode = "hold" | "once";
 export const FULL_ENERGY_FLASH_MS = 1000;
@@ -31,6 +31,9 @@ export interface SkillCooldownRule {
     progressThresholdPercent: number;
     /** Dorcha Mastery: warn only when quantity is strictly below this value. */
     quantityThreshold: number;
+    quantitySoundThreshold?: number;
+    quantitySoundDelaySeconds?: number;
+    quantitySoundCooldownSeconds?: number;
     /** Dorcha quantity popup scale; independent of ordinary skill icon size. */
     scalePercent: number;
     /** Screen coordinate of the skill icon's top-left corner. */
@@ -708,7 +711,7 @@ export function makeSkillCooldownRule(skillId: number, x = 600, y = 180): SkillC
         customSoundId: "",
         customSoundName: "",
         progressThresholdPercent: isEnergySkill(skillId) ? 100 : DEFAULT_TOAH_PROGRESS_THRESHOLD,
-        quantityThreshold: DEFAULT_DORCHA_THRESHOLD,
+        ...dorchaRuleFields(skillId),
         scalePercent: 100,
         x: clampNumber(x, -32000, 32000, 600),
         y: clampNumber(y, -32000, 32000, 180),
@@ -777,7 +780,7 @@ export function loadSkillCooldownSettings(): SkillCooldownSettings {
                     soundMode: value.soundMode === "none" || value.soundMode === "custom" ? value.soundMode : "default",
                     customSoundId: sanitizeText(value.customSoundId, 128),
                     customSoundName: sanitizeText(value.customSoundName, 180),
-                    quantityThreshold: normalizeDorchaThreshold(value.quantityThreshold),
+                    ...dorchaRuleFields(skillId, value),
                     scalePercent: normalizeDorchaScalePercent(value.scalePercent),
                     progressThresholdPercent: clampNumber(
                         value.progressThresholdPercent,
@@ -928,7 +931,7 @@ export function saveSkillCooldownSettings(settings: SkillCooldownSettings) {
         rule.fullEnergyMode = fullEnergyModeFor(rule.skillId, rule.fullEnergyMode);
         rule.customSoundId = sanitizeText(rule.customSoundId, 128);
         rule.customSoundName = sanitizeText(rule.customSoundName, 180);
-        rule.quantityThreshold = normalizeDorchaThreshold(rule.quantityThreshold);
+        Object.assign(rule, dorchaRuleFields(Number(id), rule));
         rule.scalePercent = normalizeDorchaScalePercent(rule.scalePercent);
         rule.progressThresholdPercent = clampNumber(
             rule.progressThresholdPercent,

@@ -16,6 +16,7 @@ export const eventIdSkillState = 18;
 export const eventIdCombatTarget = 19;
 export const eventIdSkillCooldown = 20;
 
+export const eventIdFestivalFood = 29;
 export const eventIdMessageBox = -1;
 
 export type eventBase = {

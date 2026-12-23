@@ -45,7 +45,7 @@ try {
     assert.equal(actor.skillEnergy.self[35122].Percent, 100, 'other weapon charge remains independent');
     actor.onEvent({ EventId: protocols.eventIdLocalEntity, Id: 'self', At: 102, Reset: true, Reliable: true });
     assert.deepEqual(actor.skillEnergy, {}, 'same-character reconnect clears charge');
-    assert.equal(energyReminderReady(59047, { Percent: 100, Active: true }, 100, undefined, 100000), false, 'dark energy still requires observed CD');
+    assert.equal(energyReminderReady(59047, { Percent: 100, Active: true }, 100, undefined, 100000), true, 'first full dark gauge is ready before any cast');
     assert.equal(energyReminderReady(59085, { Percent: 100, Active: true }, 100, undefined, 100000), true);
     console.log('Spirit awakening: 20 weapon skills, saved settings, worker charge, extra use and reconnect passed.');
 } finally {

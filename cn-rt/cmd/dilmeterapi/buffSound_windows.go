@@ -28,6 +28,7 @@ var (
 	mciCommandSender        = sendMCICommand
 	mciCommandResultSender  = sendMCICommandResult
 	buffSoundPlaybackMu     sync.Mutex
+	timelineSoundPlaybackMu sync.Mutex
 	bossSoundPlaybackMu     sync.Mutex
 	buffSoundExtractedMu    sync.Mutex
 	buffSoundExtractedPaths = map[string]string{}
@@ -97,7 +98,7 @@ func playBuffSoundOnChannel(kind string, volume int, bossChannel bool, customSou
 		filename = "healer-buff-xiaoxiao.mp3"
 	case "healer-death":
 		filename = "healer-death-xiaoxiao.mp3"
-	case "skill-ready":
+	case "skill-ready", "timeline-default":
 		filename = "skill-ready-pop.mp3"
 	case "voice":
 		filename = "buff-ending-xiaoxiao.mp3"
@@ -109,7 +110,7 @@ func playBuffSoundOnChannel(kind string, volume int, bossChannel bool, customSou
 		filename = kind + ".mp3"
 	case "boss-miel-laser":
 		filename = "boss-miel-laser.wav"
-	case "custom":
+	case "custom", "timeline-custom":
 		soundID := ""
 		if len(customSoundID) > 0 {
 			soundID = customSoundID[0]
@@ -121,10 +122,18 @@ func playBuffSoundOnChannel(kind string, volume int, bossChannel bool, customSou
 		}
 		filename = filepath.Base(path)
 	default:
-		return fmt.Errorf("unsupported sound kind")
+		tone, ok := strings.CutPrefix(kind, "timeline-")
+		if !ok || !timelineTone(tone) {
+			return fmt.Errorf("unsupported sound kind")
+		}
+		filename = kind + ".wav"
 	}
 	playbackMu := &buffSoundPlaybackMu
 	alias := "dilmeter_buff_alert"
+	if strings.HasPrefix(kind, "timeline-") {
+		playbackMu = &timelineSoundPlaybackMu
+		alias = "dilmeter_timeline_alert"
+	}
 	if bossChannel {
 		playbackMu = &bossSoundPlaybackMu
 		alias = "dilmeter_boss_alert"
@@ -143,6 +152,10 @@ func playBuffSoundOnChannel(kind string, volume int, bossChannel bool, customSou
 		path, err = extractBuffSound(filename, volume)
 		if err != nil {
 			return err
+		}
+		if strings.HasPrefix(kind, "timeline-") && strings.HasSuffix(filename, ".wav") {
+			// The embedded PCM has already been scaled during extraction.
+			volume = 100
 		}
 	}
 	if kind == "electronic" {

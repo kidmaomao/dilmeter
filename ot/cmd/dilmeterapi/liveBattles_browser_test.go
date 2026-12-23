@@ -75,6 +75,7 @@ func TestLiveBattleBrowserHarness(t *testing.T) {
 					reminders.onEvent(healerHP("ally", at, 200, 1000))
 					reminders.onEvent(healerHP("unknown-ally", at, 800, 1000))
 				}
+				reminders.evaluateDorchaSound(now.UnixMilli())
 				reminders.healer.evaluate(reminders, now, true)
 				mu.Unlock()
 			}
@@ -157,7 +158,7 @@ func TestLiveBattleBrowserHarness(t *testing.T) {
 					return
 				}
 				reminders.settings = normalizeNativeReminderSettings(settings)
-				reminders.dorcha.Below = reminders.dorcha.Observed && reminders.dorcha.Quantity < nativeDorchaThreshold(reminders.settings.SkillCooldowns.Rules[dorchaMasterySkillID].QuantityThreshold)
+				reminders.syncDorchaSettings()
 				reminders.lastSkillStateKey = ""
 				reminders.publishNativeSkillState(time.Now())
 			}
@@ -172,10 +173,11 @@ func TestLiveBattleBrowserHarness(t *testing.T) {
 			mu.Lock()
 			update := dorchaStat("player", true, quantity)
 			update.At = 1700000076
+			update.AtMs = time.Now().UnixMilli()
 			f.add(update)
 			reminders.onEvent(update)
 			reminders.publishNativeSkillState(time.Now())
-			data = map[string]any{"quantity": reminders.dorcha.Quantity, "sounds": len(*sounds)}
+			data = map[string]any{"quantity": reminders.dorcha.Quantity, "sounds": len(*sounds), "popup": reminders.dorchaQuantityOverlay()}
 			mu.Unlock()
 		case "/api/status":
 			data = map[string]any{"state": "capturing", "capturing": true, "gameRunning": true, "message": "场次切换验证"}

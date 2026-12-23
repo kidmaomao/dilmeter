@@ -53,14 +53,22 @@ func TestEnergyAndCooldownReadiness(t *testing.T) {
 	if r.darkEnergy.Active {
 		t.Fatal("tracked another player")
 	}
+	gauge("self", 99.99)
+	r.evaluateEnergySkills(time.Unix(99, 0))
+	if len(sounds) != 0 || r.energyReady[59047] {
+		t.Fatal("partial energy announced before first cast")
+	}
 	gauge("self", 100)
 	r.evaluateEnergySkills(time.Unix(100, 0))
-	if len(sounds) != 0 {
-		t.Fatal("unknown CD announced ready")
+	gauge("self", 100)
+	r.evaluateEnergySkills(time.Unix(100, 0))
+	if len(sounds) != 1 || !r.energyReady[59047] {
+		t.Fatal("first full gauge should notify exactly once without a prior cast")
 	}
+	sounds = nil
 	r.observeSkillCooldown(59047, 100000, false)
 	r.evaluateEnergySkills(time.Unix(129, 0))
-	if len(sounds) != 0 {
+	if len(sounds) != 0 || r.energyReady[59047] {
 		t.Fatal("energy bypassed cooldown")
 	}
 	gauge("self", 95)

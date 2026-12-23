@@ -22,7 +22,9 @@ func TestDarkEnergyReadinessIgnoresDigitsAndEarlyThreshold(t *testing.T) {
 		}{
 			{"partial energy", 95, true, true, 130000, false},
 			{"cooling", 100, true, true, 129999, false},
-			{"unknown cooldown", 100, true, false, 130000, false},
+			{"first full gauge", 100, true, false, 130000, true},
+			{"first partial gauge", 99.99, true, false, 130000, false},
+			{"first inactive gauge", 100, false, false, 130000, false},
 			{"inactive", 100, false, true, 130000, false},
 			{"both ready", 100, true, true, 130000, true},
 		} {
@@ -71,6 +73,13 @@ func TestDarkEnergyReminderStaysDimUntilBothReady(t *testing.T) {
 		}
 		return canvas, label
 	}
+	cooling := item
+	item.UsedAtMs, item.ReadyAtMs, item.CooldownObserved, item.EnergyReady = 0, 0, false, true
+	_, label := render()
+	if !strings.Contains(label, "CD已好") {
+		t.Fatalf("first full gauge must show CD ready: %q", label)
+	}
+	item = cooling
 	waiting, label := render()
 	if !strings.Contains(label, "能量已满") || !strings.Contains(label, "CD 5s") {
 		t.Fatalf("hidden digits must still explain the unmet CD: %q", label)

@@ -84,14 +84,18 @@ func TestFullEnergyAfterCooldownAndLegacySettings(t *testing.T) {
 	}
 	r.darkEnergy = event.EventSkillEnergy{Active: true, Percent: 100}
 	r.evaluateEnergySkills(time.UnixMilli(100000))
+	r.evaluateEnergySkills(time.UnixMilli(100000))
+	if len(sounds) != 1 || r.darkReadyAtMs != 100000 || !r.energyReady[darkEnergySkillID] {
+		t.Fatal("first full gauge should flash once")
+	}
 	r.observeSkillCooldown(darkEnergySkillID, 100000, false)
 	r.evaluateEnergySkills(time.UnixMilli(104999))
-	if len(sounds) != 0 || r.darkReadyAtMs != 0 {
-		t.Fatal("unknown or incomplete cooldown triggered a flash")
+	if len(sounds) != 1 || r.energyReady[darkEnergySkillID] {
+		t.Fatal("incomplete cooldown triggered another flash")
 	}
 	r.evaluateEnergySkills(time.UnixMilli(105000))
 	r.evaluateEnergySkills(time.UnixMilli(112000))
-	if len(sounds) != 1 || r.darkReadyAtMs != 105000 {
+	if len(sounds) != 2 || r.darkReadyAtMs != 105000 {
 		t.Fatal("must only flash at CD completion")
 	}
 }

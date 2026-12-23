@@ -164,7 +164,17 @@ func setReminderPreview(request reminderPreviewRequest, nowMs int64) {
 		put("aim", reminderPreviewRequest{AimReminder: &item})
 	}
 	for _, item := range request.EffectTimers {
-		item.StartedAtMs, item.EndsAtMs = shift(item.StartedAtMs), shift(item.EndsAtMs)
+		if item.Key == festivalFoodKey {
+			// Preview visibility is short even when the meal lasts hours.
+			if item.DurationSeconds < 300 || item.DurationSeconds > 86400 {
+				item.DurationSeconds = 1200
+			}
+			full := int64(item.DurationSeconds) * 1000
+			item.EndsAtMs = nowMs + max(int64(1), min(full, item.EndsAtMs-request.AtMs))
+			item.StartedAtMs = item.EndsAtMs - full
+		} else {
+			item.StartedAtMs, item.EndsAtMs = shift(item.StartedAtMs), shift(item.EndsAtMs)
+		}
 		item.Generation, item.PreviewExpiresAtMs, item.Enabled = uint64(nowMs), expires, true
 		put("effect:"+item.Key, reminderPreviewRequest{EffectTimers: []nativeEffectTimerOverlayItem{item}})
 	}

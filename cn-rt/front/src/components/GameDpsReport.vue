@@ -797,11 +797,24 @@
                                     <input v-model="rule.enabled" type="checkbox" @change="markSkillCooldownSettingsDirty" />
                                     启用提醒
                                 </label>
-                                <label v-if="rule.skillId === DORCHA_MASTERY_SKILL_ID">
-                                    多尔卡少于
-                                    <input v-model.number="rule.quantityThreshold" type="number" min="1" max="15" step="1" @change="markSkillCooldownSettingsDirty" />
-                                    <span>点时弹框</span>
-                                </label>
+                                <template v-if="rule.skillId === DORCHA_MASTERY_SKILL_ID">
+                                    <label class="dorcha-trigger" title="数量不足时立即显示，恢复后自动隐藏">低于
+                                        <input v-model.number="rule.quantityThreshold" aria-label="多尔卡弹窗阈值" type="number" min="1" max="15" step="1" @change="changeDorchaRule(rule)" />
+                                        <span>点弹窗</span>
+                                    </label>
+                                    <label class="dorcha-trigger" title="首次低于此值时开始计算音效延迟">低于
+                                        <input v-model.number="rule.quantitySoundThreshold" aria-label="多尔卡音效阈值" type="number" min="1" max="15" step="1" :disabled="rule.soundMode === 'none'" @change="changeDorchaRule(rule)" />
+                                        <span>点播放音效</span>
+                                    </label>
+                                    <label class="dorcha-trigger" title="延迟期间恢复就取消，填 0 可立即播放">音效延迟
+                                        <input v-model.number="rule.quantitySoundDelaySeconds" aria-label="多尔卡音效延迟秒数" type="number" min="0" max="86400" step="0.1" :disabled="rule.soundMode === 'none'" @change="changeDorchaRule(rule)" />
+                                        <span>秒</span>
+                                    </label>
+                                    <label class="dorcha-trigger" title="从播放时开始冷却，期间再次跌破不补播，填 0 可关闭冷却">音效冷却
+                                        <input v-model.number="rule.quantitySoundCooldownSeconds" aria-label="多尔卡音效冷却秒数" type="number" min="0" max="86400" step="0.1" :disabled="rule.soundMode === 'none'" @change="changeDorchaRule(rule)" />
+                                        <span>秒</span>
+                                    </label>
+                                </template>
                                 <span v-else-if="isSpiritAwakeningSkill(rule.skillId)">充能满 100% 后提示，连续实体化触发时保持</span>
                                 <label v-else-if="rule.skillId === TOAH_SPIRIT_SKILL_ID || (isEnergySkill(rule.skillId) && rule.skillId !== 59047)">
                                     提示进度
@@ -822,7 +835,7 @@
                                         <option value="once">仅闪一次（1 秒）</option>
                                     </select>
                                 </label>
-                                <span v-if="rule.skillId === 59047">能量满 100% 且 CD 完成后提示</span>
+                                <span v-if="rule.skillId === 59047">首次满充即提示，施放后需满充且 CD 完成</span>
                                 <label v-if="rule.skillId === 59047">技能 CD（秒）
                                     <input v-model.number="rule.cooldownSeconds" type="number" min="0.1" max="86400" step="0.1" @change="markSkillCooldownSettingsDirty" />
                                 </label>
@@ -887,7 +900,7 @@
                                     <input v-model="rule.alwaysVisible" type="checkbox" @change="markSkillCooldownSettingsDirty" />
                                     {{ rule.skillId === DORCHA_MASTERY_SKILL_ID ? "数量一直显示" : hasFullEnergyMode(rule.skillId) ? "未就绪时显示能量槽" : isEnergySkill(rule.skillId) ? "能量槽一直显示" : "技能图标一直显示" }}
                                 </label>
-                                <label v-if="rule.skillId === 59047" title="只控制数字显示；未勾选时仍需能量满 100% 且 CD 完成才提示"><input v-model="rule.showEnergyPercent" type="checkbox" @change="markSkillCooldownSettingsDirty" />显示能量百分比数字</label>
+                                <label v-if="rule.skillId === 59047" title="只控制数字显示，首次满充即可提示，施放后还需等待 CD 完成"><input v-model="rule.showEnergyPercent" type="checkbox" @change="markSkillCooldownSettingsDirty" />显示能量百分比数字</label>
                                 <button type="button" class="buff-alert-preview" @click="previewSkillCooldown(rule.skillId)">预览位置与动画</button>
                                 </div>
                                 <button type="button" class="buff-alert-remove" @click="removeSkillCooldownRule(rule.skillId)">
@@ -902,6 +915,8 @@
     :skills="allSkillDefinitions" :conditions="effectTimerConditionDefinitions" :rules="skillCooldownSettings.rules"
     :opacity="buffOverlaySettings.opacity" :normalize-search="toSimplified"
     @change="timelineSettings = $event; reminderProfileSettingsDirty = true" @preview="previewTimeline" />
+<FestivalFoodSettings v-if="reminderCategory === 'food'" :config="effectTimerSettings.festivalFood"
+    @change="effectTimerSettings.festivalFood = $event; markEffectTimerSettingsDirty()" @preview="previewFestivalFood" />
 <section v-show="reminderCategory === 'effect'" class="boss-mechanic-settings effect-timer-settings" aria-label="Buff 效果计时条设置">
                         <header>
                             <div>
@@ -1452,6 +1467,9 @@ import ReminderOrderControls from "./ReminderOrderControls.vue";
 import type { BossMechanicOverlayItem } from "@/skillCooldown";
 import BurstReminderSettings from "./BurstReminderSettings.vue";
 import { loadBurstSettings, saveBurstSettings, normalizeBurstSettings, type BurstRule } from "@/burstReminder";
+import FestivalFoodSettings from "./FestivalFoodSettings.vue";
+import { FESTIVAL_FOOD_KEY } from "@/effectTimer";
+import { foodPreview, foodTimer } from "@/festivalFood";
 import EffectTimerSourcePicker from "./EffectTimerSourcePicker.vue";
 import { buildArcanaKpi } from "@/arcanaKpi";
 import { personalScoreApplications, scoreHistoryNdjson, scoreDurationMs } from "@/musicPerformance";
@@ -1487,7 +1505,7 @@ import { getDisplayName, resourceNameVersion } from "@/store";
 import type { LiveBattleCatalog, LiveBattleTarget } from "@/liveBattles";
 import { BOSS_NAME_OVERRIDES, bossDisplayName } from "@/bossDisplay";
 import {
-    DORCHA_MASTERY_SKILL_ID, DORCHA_STAT_ID, normalizeDorchaThreshold,
+    DORCHA_MASTERY_SKILL_ID, DORCHA_STAT_ID, dorchaRuleFields,
     formatDorchaQuantity, initialDorchaQuantityRuntime, applyDorchaQuantityObservation, dorchaQuantityOverlayItem,
 } from "@/dorcha";
 import { normalizeSkillDisplayName } from "@/skillDisplay";
@@ -1833,6 +1851,7 @@ const reminderCategories = [
     { id: "cooldown", label: "技能 CD 提醒", icon: "mdi-clock-outline" },
     { id: "timeline", label: "时间轴提醒", icon: "mdi-timeline-clock-outline" },
     { id: "effect", label: "Buff 效果计时条", icon: "mdi-timer-sand" },
+    { id: "food", label: "庆典料理", icon: "mdi-food-turkey" },
     { id: "aim", label: "瞄准提醒", icon: "mdi-crosshairs" },
     { id: "debuff", label: "Boss Debuff 提醒", icon: "mdi-shield-alert-outline" },
     { id: "boss", label: "Boss 机制提醒", icon: "mdi-skull-outline" },
@@ -3341,6 +3360,18 @@ function previewMielShardHealthBar(kind: unknown = "miel-shard") {
     }, 8_000);
 }
 
+const foodSample = ref<EffectTimerOverlayItem>();
+function previewFestivalFood(index: number) {
+    const at = Date.now();
+    const sample = foodPreview(effectTimerSettings.value.festivalFood, index, at);
+    if (!isStandalone.value) {
+        void showDesktopReminderPreview({ effectTimers: [sample] }, sample.previewExpiresAtMs! - at, at);
+        return;
+    }
+    foodSample.value = sample;
+    publishSkillCooldownOverlayState(true);
+}
+
 function addEffectTimerRule() {
     const rule = makeEffectTimerRule(configuredEffectTimerRules.value.length);
     effectTimerSettings.value.rules[rule.key] = rule;
@@ -3492,6 +3523,7 @@ function applyReminderProfile(profileId: string) {
         return [skillId, {
             ...defaults,
             ...normalizedRule,
+            ...dorchaRuleFields(skillId, rule),
         }];
     })));
     bossMechanicSettings.value = normalizeBossMechanicAlertSettings(snapshot.bossMechanicSettings);
@@ -3504,7 +3536,7 @@ function applyReminderProfile(profileId: string) {
     magnumAimPreview.value = null;
     for (const id of [TOAH_SPIRIT_SKILL_ID, 59047, 59085, ...SPIRIT_AWAKENING_SKILL_IDS]) { delete energyPreviews[id]; delete energyReadySince[id]; }
     toahSpiritProgressRuntime.value = initialToahSpiritProgressRuntime();
-    dorchaQuantityRuntime.value = initialDorchaQuantityRuntime();
+    dorchaQuantityRuntime.value = { ...dorchaQuantityRuntime.value, soundDueAtMs: undefined };
     dorchaPreviewUntilMs = 0;
     announcedSkillReadySounds.clear();
     announcedBuffSounds.clear();
@@ -3980,7 +4012,7 @@ async function pollNativeReminderDragState() {
             changed = true;
             if (!state.dragging) saveBossMechanicAlertSettings(bossMechanicSettings.value);
         } else if (state.kind === "effect") {
-            const rule = effectTimerSettings.value.rules[state.id];
+            const rule = state.id === FESTIVAL_FOOD_KEY ? effectTimerSettings.value.festivalFood : effectTimerSettings.value.rules[state.id];
             if (rule) {
                 rule.x = x;
                 rule.y = y;
@@ -4085,6 +4117,7 @@ async function syncNativeReminderSettings(): Promise<boolean> {
         },
         burst: normalizeBurstSettings(burstSettings.value),
         effectTimers: {
+            festivalFood: effectTimerSettings.value.festivalFood,
             rules: Object.fromEntries(Object.values(effectTimerSettings.value.rules).map((rule) => [rule.key, {
                 ...rule,
                 iconUrl: rule.sourceType === "skill" ? skillIconUrl(rule.sourceId) : conditionIconUrl(rule.sourceId),
@@ -4158,6 +4191,11 @@ function removeSkillCooldownRule(skillId: number) {
     }
     markSkillCooldownSettingsDirty();
     publishSkillCooldownOverlayState();
+}
+
+function changeDorchaRule(rule: SkillCooldownRule) {
+    Object.assign(rule, dorchaRuleFields(rule.skillId, rule));
+    markSkillCooldownSettingsDirty();
 }
 
 function markSkillCooldownSettingsDirty() {
@@ -4313,15 +4351,12 @@ function localDorchaQuantity(): number | undefined {
 }
 
 function refreshDorchaQuantity(atMs: number) {
-    if (dorchaPreviewUntilMs > atMs) return;
     const previous = dorchaQuantityRuntime.value;
-    const next = applyDorchaQuantityObservation(previous, localDorchaQuantity(),
-        skillCooldownSettings.value.rules[DORCHA_MASTERY_SKILL_ID]?.quantityThreshold, atMs);
+    const rule = skillCooldownSettings.value.rules[DORCHA_MASTERY_SKILL_ID];
+    const next = applyDorchaQuantityObservation(previous, localDorchaQuantity(), rule?.quantityThreshold, atMs, rule);
     dorchaQuantityRuntime.value = next;
-    if (next.generation > previous.generation) {
-        skillCooldownRuntime.value[DORCHA_MASTERY_SKILL_ID] = {
-            usedAtMs: next.triggeredAtMs, readyAtMs: next.triggeredAtMs, generation: next.generation,
-        };
+    if (rule && next.lastSoundAtMs != null && next.lastSoundAtMs !== previous.lastSoundAtMs) {
+        void playSkillReadySound(rule);
     }
 }
 
@@ -4629,6 +4664,8 @@ const energyReadySince: Record<number, number> = {};
 const energyPreviews: Record<number, { at: number; until: number }> = {};
 const skillPreviewSoundTimers = new Map<number, number>();
 watch(() => actorManager.value.localEntityId, () => {
+    dorchaQuantityRuntime.value = initialDorchaQuantityRuntime();
+    dorchaPreviewUntilMs = 0;
     delete skillCooldownRuntime.value[59047];
     delete skillCooldownRuntime.value[TOAH_SPIRIT_SKILL_ID];
     toahSpiritProgressRuntime.value = initialToahSpiritProgressRuntime();
@@ -4650,12 +4687,13 @@ function previewSkillCooldown(skillId: number) {
                     return;
                 }
                 if (isEnergySkill(skillId)) return;
+                if (skillId === DORCHA_MASTERY_SKILL_ID) return;
                 const previousTimer = skillPreviewSoundTimers.get(skillId);
                 if (previousTimer !== undefined) window.clearTimeout(previousTimer);
                 skillPreviewSoundTimers.set(skillId, window.setTimeout(() => {
                     skillPreviewSoundTimers.delete(skillId);
                     void previewSkillCooldownSound(rule, false);
-                }, skillId === DORCHA_MASTERY_SKILL_ID ? 0 : 900));
+                }, 900));
             });
         return;
     }
@@ -4672,15 +4710,9 @@ function previewSkillCooldown(skillId: number) {
     const rule = skillCooldownSettings.value.rules[skillId];
     const now = Date.now();
     if (skillId === DORCHA_MASTERY_SKILL_ID) {
-        const threshold = normalizeDorchaThreshold(rule?.quantityThreshold);
         dorchaPreviewUntilMs = now + 3600;
-        dorchaQuantityRuntime.value = {
-            observed: true, quantity: Math.max(0, threshold - 1), below: true, threshold,
-            triggeredAtMs: now, generation: dorchaQuantityRuntime.value.generation + 1,
-        };
         publishSkillCooldownOverlayState(true);
-        if (rule) void previewSkillCooldownSound(rule, false);
-        showNotice("正在预览多尔卡数量不足弹框，并试听已配置的提示音。", "info");
+        showNotice("正在预览多尔卡数量弹窗，可点「试听」单独测试音效。", "info");
         return;
     }
     skillCooldownRuntime.value[skillId] = {
@@ -4720,14 +4752,14 @@ function skillCooldownRuntimeStatus(skillId: number) {
         const cd = skillCooldownRuntime.value[skillId];
         const remaining = Math.max(0, (cd?.readyAtMs ?? 0) - skillCooldownClock.value) / 1000;
         return `能量 ${Math.floor(energy.Percent)}%` + (skillId === 59047
-            ? !cd ? ' · CD 待观测（首次成功施放后开始监控）' : remaining > 0 ? ` · CD ${Math.ceil(remaining)} 秒` : ' · CD 已完成'
+            ? cd && cd.usedAtMs > 0 && remaining > 0 ? ` · CD ${Math.ceil(remaining)} 秒` : ' · CD 已完成'
             : ' · 能量达标后持续提示，施放后重新充能');
     }
     if (skillId === DORCHA_MASTERY_SKILL_ID) {
-        const value = dorchaPreviewUntilMs > skillCooldownClock.value ? dorchaQuantityRuntime.value.quantity : localDorchaQuantity();
-        if (value === undefined) return "等待捕捉自身多尔卡数量";
-        const threshold = normalizeDorchaThreshold(skillCooldownSettings.value.rules[skillId]?.quantityThreshold);
-        return `当前 ${formatDorchaQuantity(value)} / 15 · 少于 ${threshold} 点时提示`;
+        const value = localDorchaQuantity();
+        const rule = skillCooldownSettings.value.rules[skillId];
+        const current = value == null ? "等待捕捉自身多尔卡数量" : "当前 " + formatDorchaQuantity(value) + " / 15";
+        return current + (rule?.soundMode === "none" ? " · 仅显示弹窗" : " · 延迟内恢复到音效阈值即取消，持续不足只响一次，冷却期间的提醒不补播");
     }
     if (skillId === TOAH_SPIRIT_SKILL_ID) {
         const progress = localToahSpiritProgress();
@@ -4898,6 +4930,8 @@ function publishSkillCooldownOverlayState(forceDesktopPreview = false) {
             generation: activeHealthPreview.generation,
         }
         : selectedMielShardTargetHealth();
+    const meal = (foodSample.value?.previewExpiresAtMs ?? 0) > atMs ? foodSample.value
+        : foodTimer(effectTimerSettings.value.festivalFood, actorManager.value.festivalFood, atMs);
     const effectTimers = configuredEffectTimerRules.value.flatMap((rule) => {
         if (!rule.enabled) return [];
         const runtime = effectTimerRuntime.value[rule.key];
@@ -4951,14 +4985,17 @@ function publishSkillCooldownOverlayState(forceDesktopPreview = false) {
                 scalePercent: Math.min(200, Math.max(50, Math.round(Number(bossMechanicSettings.value.scalePercent) || 100))),
             };
         });
-    const quantityAlert = dorchaQuantityOverlayItem(dorchaQuantityRuntime.value, skillCooldownSettings.value.rules[DORCHA_MASTERY_SKILL_ID]);
+    const dorchaRule = skillCooldownSettings.value.rules[DORCHA_MASTERY_SKILL_ID];
+    const quantityAlert = dorchaRule && dorchaPreviewUntilMs > atMs
+        ? createSkillReminderPreview(dorchaRule, "", "", dorchaPreviewUntilMs - 3600).stackAlerts?.[0]
+        : dorchaQuantityOverlayItem(dorchaQuantityRuntime.value, dorchaRule);
     const message: SkillCooldownOverlayMessage = {
         type: "skill-cooldown-state",
         atMs,
         items,
         aimReminder,
         targetHealth,
-        effectTimers: [...effectTimers, ...burstPreviewBars.value.filter(item => item.endsAtMs > atMs)],
+        effectTimers: [...effectTimers, ...(meal ? [meal] : []), ...burstPreviewBars.value.filter(item => item.endsAtMs > atMs)],
         mechanics: [...mechanics, ...burstPreviewPopups.value.filter(item => item.endsAtMs > atMs)],
         stackAlerts: quantityAlert ? [...stackAlerts, quantityAlert] : stackAlerts,
         settings: {
@@ -7512,6 +7549,13 @@ function ellipsize(ctx: CanvasRenderingContext2D, value: string, maxWidth: numbe
     .buff-alert-rule-heading { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "identity actions" "status status"; }
 }
 
+.skill-cooldown-editor .reminder-rule-controls > .dorcha-trigger input[type="number"] {
+    width: 60px;
+    min-width: 56px;
+    font-variant-numeric: tabular-nums;
+}
+.dorcha-trigger:has(input:disabled) { opacity: .55; }
+
 .skill-cooldown-builtin-rule {
     flex: 1 0 100%;
     display: flex;
@@ -7692,6 +7736,9 @@ function ellipsize(ctx: CanvasRenderingContext2D, value: string, maxWidth: numbe
 
 .buff-alert-file-picker {
     position: relative;
+    display: inline-flex;
+    align-items: center;
+    user-select: none;
     max-width: 190px;
     height: 25px;
     padding: 0 9px;
@@ -7702,15 +7749,28 @@ function ellipsize(ctx: CanvasRenderingContext2D, value: string, maxWidth: numbe
     cursor: pointer;
 }
 
+.buff-alert-file-picker:focus-within {
+    outline: 2px solid var(--ui-color-accent);
+    outline-offset: 1px;
+}
+
+/* Hit the file input directly. Dragging across label text can cancel its forwarded click. */
 .buff-alert-file-picker input[type="file"] {
     position: absolute;
-    width: 1px;
-    height: 1px;
+    inset: 0;
+    z-index: 1;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    min-height: 0 !important;
+    margin: 0;
     opacity: 0;
-    pointer-events: none;
+    cursor: pointer;
 }
 
 .buff-alert-file-picker span {
+    pointer-events: none;
+    user-select: none;
     max-width: 165px;
     overflow: hidden;
     text-overflow: ellipsis;

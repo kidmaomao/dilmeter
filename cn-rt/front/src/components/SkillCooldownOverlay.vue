@@ -67,9 +67,11 @@
                 class="effect-timer-overlay-item"
                 :class="`effect-${item.orientation}`"
                 :style="effectTimerPositionStyle(item)"
-                :title="`${item.name} · ${item.sourceType === 'skill' ? '技能' : '状态'} ${item.sourceId}`"
+                :title="item.key === FESTIVAL_FOOD_KEY ? undefined : `${item.name} · ${item.sourceType === 'skill' ? '技能' : '状态'} ${item.sourceId}`"
             >
-                <div class="effect-timer-card">
+                <FestivalFoodIcon v-if="item.key === FESTIVAL_FOOD_KEY" :seconds="foodRemaining(item, nowMs)" :total="item.durationSeconds" :estimated="item.estimated"
+                                  :callout="foodCallout(item, nowMs)" />
+                <div v-else class="effect-timer-card">
                     <div class="effect-timer-icon" aria-hidden="true">
                         <span>{{ item.sourceType === "skill" ? "技" : "态" }}</span>
                         <img :src="item.iconUrl" alt="" @error="hideImage" />
@@ -193,7 +195,9 @@ import { createSkillOverlayMessageGate, subscribeNativeSkillOverlayPush } from "
 import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
 import { loadBuffOverlaySettings, resolveOverlayDpiPercent } from "@/buffAlert";
 import { loadUiColorTheme, uiColorThemeStyle } from "@/uiColorTheme";
-import type { EffectTimerOverlayItem } from "@/effectTimer";
+import { FESTIVAL_FOOD_KEY, type EffectTimerOverlayItem } from "@/effectTimer";
+import { foodCallout, foodRemaining } from "@/festivalFood";
+import FestivalFoodIcon from "./FestivalFoodIcon.vue";
 import {
     SKILL_COOLDOWN_CHANNEL,
     MAGNUM_BEST_SHOT_PROGRESS,
@@ -397,10 +401,12 @@ function targetHealthPositionStyle(item: TargetHealthBarOverlayItem) {
 }
 
 function effectTimerWidth(item: EffectTimerOverlayItem) {
+    if (item.key === FESTIVAL_FOOD_KEY) return foodCallout(item, nowMs.value) ? 174 : 76;
     return item.orientation === "vertical" ? (item.key.startsWith("burst") ? 72 : EFFECT_TIMER_VERTICAL_WIDTH) : EFFECT_TIMER_HORIZONTAL_WIDTH;
 }
 
 function effectTimerHeight(item: EffectTimerOverlayItem) {
+    if (item.key === FESTIVAL_FOOD_KEY) return 94;
     return item.orientation === "vertical" ? (item.key.startsWith("burst") ? EFFECT_TIMER_VERTICAL_HEIGHT + 30 : EFFECT_TIMER_VERTICAL_HEIGHT) : EFFECT_TIMER_HORIZONTAL_HEIGHT;
 }
 
@@ -409,8 +415,9 @@ function effectTimerScale(item: EffectTimerOverlayItem) {
 }
 
 function effectTimerPositionStyle(item: EffectTimerOverlayItem) {
-    const scale = effectiveScale.value;
-    const sizeScale = effectTimerScale(item);
+    // Food uses physical drag coordinates, just like the timeline.
+    const scale = item.key === FESTIVAL_FOOD_KEY ? (observedDevicePixelRatio.value || 1) : effectiveScale.value;
+    const sizeScale = effectTimerScale(item) * (effectiveScale.value / scale);
     return {
         left: `${(item.x - layoutBounds.value.x) / scale}px`,
         top: `${(item.y - layoutBounds.value.y) / scale}px`,
@@ -594,7 +601,7 @@ function toahProgressText(item: SkillCooldownOverlayItem) {
             ? (Number(item.progressPercent) >= 100 ? "能量已满" : "能量未满")
             : `${toahSpiritDisplayPercent(item.progressPercent)}%`;
         if (item.skillId !== 59047) return progress;
-        return [progress, !item.cooldownObserved ? 'CD 待观测' : isCooling(item) ? remainingText(item) : 'CD 已好'].filter(Boolean).join('\n');
+        return [progress, isCooling(item) ? remainingText(item) : 'CD 已好'].filter(Boolean).join('\n');
     }
     if (!item.progressObserved) return "--";
     return `${toahSpiritDisplayPercent(item.progressPercent)}%`;

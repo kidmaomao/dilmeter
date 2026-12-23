@@ -184,6 +184,10 @@ func applyNativeReminderPosition(settings *nativeReminderSettings, update native
 			settings.BossMechanics.MielShardHealthBarX, settings.BossMechanics.MielShardHealthBarY = x, y
 		}
 	case "effect":
+		if update.ID == festivalFoodKey {
+			settings.EffectTimers.FestivalFood.X, settings.EffectTimers.FestivalFood.Y = x, y
+			return true
+		}
 		rule, ok := settings.EffectTimers.Rules[update.ID]
 		if !ok {
 			return false
