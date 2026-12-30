@@ -16,8 +16,6 @@ const scorePerformanceSkill uint16 = 10003
 const scoreLeadMs int64 = 10000
 const scoreDurationMs int64 = 20000
 
-func battleScore(name string) bool { return name == "战场的震慑" || name == "戰場的震懾" }
-
 type nativeScoreDisplay struct {
 	LeadEnabled bool `json:"leadEnabled"`
 	LeadSound   bool `json:"leadSound"`

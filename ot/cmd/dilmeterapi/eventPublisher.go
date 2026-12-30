@@ -35,7 +35,7 @@ type eventPublisher struct {
 	healerRegion    healerRegionTracker
 	healerParty     healerPartyTracker
 	lastScore       *event.EventMusicPerformance
-	scoreProps      map[uint64]uint64
+	scoreProps      map[uint64]*scoreProp
 	scoreSource     uint64
 	scoreSourceAtMs int64
 	scorePulseAtMs  int64

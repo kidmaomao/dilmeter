@@ -64,6 +64,13 @@ try {
         user('other', [attack(107000)]), user('late', [attack(107000)]),
     ], 100, { actors: context.actors, scoreWindows: [timing, timing, { ...timing, targetId: 'late', fromRoster: true, estimated: true }] });
     assert.equal(scorePeak.effects.length, 2, 'only covered damage recipients, once each');
+    assert.equal(peak.scoreCoverage, undefined);
+    assert.deepEqual(scorePeak.scoreCoverage, { players: 2, hits: 3, damage: 369, estimated: true });
+    const changedSource = explain(timeline.total.at(-1), [user('self', [attack(106500), attack(107000)])], 100,
+        { scoreWindows: [timing, { ...timing, sourceId: 'second', start: 107 }] });
+    assert.equal(changedSource.effects.length, 2);
+    assert.deepEqual(changedSource.scoreCoverage, { players: 1, hits: 2, damage: 246, estimated: false },
+        'count one player across different sources, even with overlapping windows');
     const scoreEffect = scorePeak.effects.find(e => e.target === 'self');
     assert.deepEqual([scoreEffect.name, scoreEffect.sourceId, scoreEffect.hits, scoreEffect.damage],
         ['战场的震慑', 'ally', 2, 246], 'application inclusive, expiry exclusive, no double-count');

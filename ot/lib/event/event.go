@@ -172,6 +172,9 @@ type EventMusicPerformance struct {
 	ScoreRefreshForMs int64        `json:"ScoreRefreshForMs,omitempty"`
 	ScoreEndForMs     int64        `json:"ScoreEndForMs,omitempty"`
 	ScoreRecipients   []string     `json:"ScoreRecipients,omitempty"`
+	// One performance can affect a different set of players on every pulse.
+	// A roster without Score carries no personal bonus or attack percentage.
+	ScoreCastAtMs int64 `json:"ScoreCastAtMs,omitempty"`
 }
 
 type ScoreEffect struct {

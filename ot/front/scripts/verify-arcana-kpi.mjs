@@ -411,8 +411,9 @@ try {
         "the inclusive final battle second retains real fractional release times, while later seconds remain excluded");
     assert.equal(interludeWait([action(59165, 28.8), action(59165, 30.8)], { boss: actor("boss", [[0, []], [30, [condition(277, 30)]]]) }).value, null,
         "immunity beginning in the final second still invalidates that release");
-    for (const jobName of ["元素骑士", "圣光颂唱者", "黑魔导士", "流星射手", "圣盾骑士", "爆裂骑士枪", "枪炮师", "禁术炼金师", "旋律操纵师", "狂怒斗士"]) {
-        assert.ok(build({ ...input, jobName }).rows.length > 0, jobName);
+    const jobs = ["元素骑士", "圣光颂唱者", "黑魔导士", "流星射手", "圣盾骑士", "爆裂骑士枪", "枪炮师", "禁术炼金师", "旋律操纵师", "狂怒斗士"];
+    for (const jobName of jobs) {
+        assert.ok(build({ ...input, jobName }).rows.some(row => row.id !== "battle-score"), jobName);
     }
     assert.equal(build({ ...input, jobName: null }).rows.length, 0);
     const { buildEventSnapshot } = await server.ssrLoadModule("/src/worker/buildEventSnapshot.ts");
@@ -640,6 +641,16 @@ try {
     const measuredKpi = scoreKpi(scoreUsers);
     assert.equal(measuredKpi.value, 1, "refreshes and recipients do not inflate applications");
     assert.equal(measuredKpi.status, "measured");
+    for (const jobName of jobs) {
+        const report = build({ ...input, player: actor("bard"), jobName, session: { ...session, endAt: 50 }, musicPerformances: scoreUsers });
+        assert.deepEqual(report.rows.filter(row => row.id === "battle-score"), [measuredKpi], jobName);
+    }
+    for (const Name of ["戰場的震懾", "戰場的狂吼", "戰場上的狂吼"]) {
+        const regional = scoreUsers.map(p => ({ ...p, Score: { ...p.Score, Name } }));
+        assert.deepEqual(scoreKpi(regional), measuredKpi, Name);
+        assert.equal(scoreKpi(regional, "player").value, 0, "receiving another player's score is not a cast");
+    }
+    assert.equal(scoreKpi([{ ...scoreUsers[0], Score: { ...score, Name: "戰場的序曲" } }]).value, 0);
     const realClock = { ...scoreUsers[0], At: 1700000000, AtMs: 1700000000657, ScorePulses: [],
         Score: { ...score, RefreshAtMs: [1700000010750,1700000020810,1700000031000,1700000041212] } };
     assert.equal(scoreKpi([realClock], "bard", 1700000000, 1700000100).effectSeconds, 60.555, "preserve milliseconds at large epoch timestamps");
@@ -670,6 +681,56 @@ try {
     assert.deepEqual(stamps(saved.entities.player.applyDamages), expectedStamps);
     assert.equal(scoreKpi(saved.musicPerformances, "player", 2, 30).effectSeconds, 13, "pre-fight score remains in battle record");
     assert.equal(battleScoreWindows(saved.musicPerformances).find(item => item.targetId === "ally").fromRoster, true);
+    // Use the same restored performances and hit timestamps as the report chart.
+    const { buildTeamDpsTimeline } = await server.ssrLoadModule("/src/teamDps.ts");
+    const { explainDpsPeak } = await server.ssrLoadModule("/src/teamDpsPeaks.ts");
+    const regionalLog = [appearance("player", 8001), appearance("boss", 7601), damage(2),
+        { ...scoreEvent, Id: "listener", AttackerId: "bard", Score: { ...score, Name: "戰場上的狂吼" },
+            ScoreRecipients: ["listener", "player"] },
+        { ...damage(8), AtMs: 8122 }, { ...damage(8), AtMs: 8123 }, damage(9), damage(10)];
+    hydrateFromSnapshot(buildEventSnapshot(regionalLog.map(JSON.stringify).join("\n")), livePower, liveCollector);
+    const archivedFight = parseBattleRecord(JSON.stringify(createBattleRecord(livePower, liveCollector, "boss", "player", { bossName: "music" })));
+    hydrateFromSnapshot(archivedFight.snapshot, livePower, liveCollector);
+    const members = [{ entityId: "player", label: "player", damages: livePower.entityMap.player.applyDamages }];
+    const peakPoint = buildTeamDpsTimeline(members, 2, 10, 1, { dpsMode: "rolling", windowSeconds: 5 }).total.at(-1);
+    const peak = explainDpsPeak(peakPoint, members, 2, { scoreWindows: battleScoreWindows(livePower.musicPerformances) });
+    const hits = peak.effects.filter(e => e.name === "战场的震慑");
+    assert.deepEqual(hits.map(e => [e.sourceId, e.target, e.hits, e.damage]), [["bard", "player", 3, 300]],
+        "a teammate's recorded coverage survives export and replay, excluding the hit before the notice");
+    // An observer outside the performance can still see its recipients.
+    const teamPulse = { EventId: 23, Id: "bard", AttackerId: "bard", At: 8, AtMs: 8123,
+        ScoreCastAtMs: 1000, ScoreRecipients: ["player", "player", "left"] };
+    const nextPulse = { ...teamPulse, At: 18, AtMs: 18123, ScoreRecipients: ["player", "late"] };
+    const teamPerformances = events => buildEventSnapshot(events.map(JSON.stringify).join("\n")).musicPerformances;
+    const teamRows = teamPerformances([teamPulse, nextPulse]);
+    assert.equal(scoreKpi(teamRows).value, 1, "all pulses from one performance count once, even without a personal notice");
+    assert.equal(scoreKpi(teamRows).effectSeconds, 30);
+    assert.equal(scoreKpi(teamRows, "player").value, 0);
+    for (const id of ["bard", "player", "observer"]) assert.deepEqual(personalScoreApplications(teamRows, id), []);
+    const teamWindows = battleScoreWindows(teamRows);
+    assert.deepEqual([...new Set(teamWindows.map(w => w.targetId))], ["player", "left", "late"]);
+    assert.equal(teamWindows.find(w => w.targetId === "left").end, 28.123);
+    assert.equal(teamWindows.find(w => w.targetId === "late").start, 18.123);
+    assert.equal(scoreKpi(teamPerformances([teamPulse, { ...nextPulse, ScoreCastAtMs: 15000 }])).value, 2);
+    const joined = teamPerformances([teamPulse, { ...nextPulse, Id: "observer", Score: score }]);
+    assert.equal(scoreKpi(joined).value, 1, "joining mid-performance cannot create a second cast");
+    assert.deepEqual(personalScoreApplications(joined, "observer").map(s => s.atMs), [18123]);
+    for (const invalid of [{ ScoreRecipients: ["", "0"] }, { ScoreCastAtMs: 0 }, { ScoreCastAtMs: 9000 }, { Id: "other" }]) {
+        assert.deepEqual(teamPerformances([{ ...teamPulse, ...invalid }]), []);
+    }
+    const teamLog = [...regionalLog.slice(0, 3), teamPulse, ...regionalLog.slice(4), nextPulse, damage(30)];
+    const teamCollector = new DamageCollectorManager(), teamManager = new ActorManager(teamCollector);
+    for (const e of teamLog) teamManager.onEvent(e);
+    assert.deepEqual(teamManager.musicPerformances, teamRows);
+    const captured = createBattleRecord(teamManager, teamCollector, "boss", "player", { bossName: "music" });
+    const teamSaved = parseBattleRecord(JSON.stringify(captured)).snapshot;
+    assert.equal(teamSaved.entities.bard, undefined, "the performer need not attack the boss");
+    assert.deepEqual(teamSaved.musicPerformances, teamRows, "retain pulses for players present in the saved fight");
+    const teamMembers = ["player", "observer", "bard"].map(id => ({ entityId: id, label: id,
+        damages: members[0].damages.map(d => ({ ...d, Id: id })) }));
+    const teamPeak = explainDpsPeak(peakPoint, teamMembers, 2, { scoreWindows: battleScoreWindows(teamSaved.musicPerformances) });
+    assert.deepEqual(teamPeak.scoreCoverage, { players: 1, hits: 3, damage: 300, estimated: true });
+    assert.deepEqual(teamPeak.effects.filter(e => e.name === "战场的震慑").map(e => e.target), ["player"]);
     const history = personalScoreApplications(liveMusic.musicPerformances, "player");
     assert.deepEqual(history.map(row => row.atMs), [8123, -40000]);
     assert.equal(personalScoreApplications(liveMusic.musicPerformances, "other").length, 0);

@@ -9,10 +9,22 @@ import (
 	"gitlab.com/prilus/mabidilmeter/lib/packet"
 )
 
-// Only the battle music system notice confirms an application. A 10003 cast,
+// Only the battle music system notice confirms a personal bonus. A 10003 cast,
 // a scroll in hand, or a pair of stat changes can all occur without it.
-// Use the performer's exact name only for live reminder matching.
-var scoreNoticePattern = regexp.MustCompile(`^([^\r\n]{1,80})演奏的[“「『"]([^”」』"\r\n]{1,80})[”」』"][响響][彻徹]在我[军軍][战戰][场場]上[。.]?\n最大攻[击擊]力增加 *([0-9]+(?:\.[0-9]+)?) *[%％][。.]?(?:\n最小攻[击擊]力增加 *([0-9]+(?:\.[0-9]+)?) *[%％][。.]?)?$`)
+const battleScoreTitles = `(?:战场的震慑|戰場的震懾|戰場(?:上)?的狂吼)`
+
+var (
+	battleScoreName = regexp.MustCompile(`^` + battleScoreTitles + `$`)
+	scoreHeader     = regexp.MustCompile(`^([^\r\n]{1,80})演奏的[“「『"]([^”」』"\r\n]{1,80})[”」』"][响響][彻徹]在我[军軍][战戰][场場]上[。.]?$`)
+	// Allow localized wording only for a known special score. Ordinary
+	// overture notifications also have maximum and minimum attack lines.
+	regionalScoreHeader = regexp.MustCompile(`^([^\r\n]{1,80}?)(?:所)?(?:演奏|彈奏)(?:的|了)?[ 　]*[“「『"']?(` + battleScoreTitles + `)(?:[”」』"' 　.。!！響在於發][^\r\n]{0,80})?$`)
+	// TW sends an unquoted title after a fixed sentence, with a space before the period.
+	twScoreHeader   = regexp.MustCompile(`^([^\r\n]{1,80}?)[ 　]+向敵軍演奏非常響亮的(` + battleScoreTitles + `)[。.]?$`)
+	scoreAttackLine = regexp.MustCompile(`^最([大小])攻[击擊]力增加了?[ 　]*([0-9]+(?:\.[0-9]+)?)[ 　]*[%％][ 　]*[。.]?$`)
+)
+
+func battleScore(name string) bool { return battleScoreName.MatchString(name) }
 
 func parseScoreNotice(msg packet.Message) *event.ScoreEffect {
 	if len(msg) < 2 || msg[0] == nil || msg[1] == nil || msg[0].Type() != packet.MessageElemTypeByte || msg[0].Data().(uint8) != 4 ||
@@ -20,22 +32,61 @@ func parseScoreNotice(msg packet.Message) *event.ScoreEffect {
 		return nil
 	}
 	text := strings.ReplaceAll(strings.TrimSpace(msg[1].Data().(string)), "\r\n", "\n")
-	match := scoreNoticePattern.FindStringSubmatch(text)
+	lines := strings.SplitN(text, "\n", 4)
+	if len(lines) < 2 || len(lines) > 3 {
+		return nil
+	}
+	match := scoreHeader.FindStringSubmatch(lines[0])
+	if match == nil {
+		match = twScoreHeader.FindStringSubmatch(lines[0])
+	}
+	if match == nil {
+		match = regionalScoreHeader.FindStringSubmatch(lines[0])
+	}
 	if match == nil || strings.TrimSpace(match[1]) == "" {
 		return nil
 	}
-	maximum, err := strconv.ParseFloat(match[3], 64)
-	if err != nil || maximum <= 0 {
-		return nil
-	}
-	score := &event.ScoreEffect{Performer: strings.TrimSpace(match[1]), Name: match[2], MaxAttackPercent: maximum}
-	if match[4] != "" {
-		score.MinAttackPercent, err = strconv.ParseFloat(match[4], 64)
+	score := &event.ScoreEffect{Performer: strings.TrimSpace(match[1]), Name: strings.TrimSpace(match[2])}
+	var previous string
+	for _, line := range lines[1:] {
+		stat := scoreAttackLine.FindStringSubmatch(strings.TrimSpace(line))
+		if stat == nil || stat[1] == previous {
+			return nil
+		}
+		previous = stat[1]
+		value, err := strconv.ParseFloat(stat[2], 64)
 		if err != nil {
 			return nil
 		}
+		if stat[1] == "大" {
+			score.MaxAttackPercent = value
+		} else {
+			score.MinAttackPercent = value
+		}
+	}
+	if score.MaxAttackPercent <= 0 || score.Name == "" {
+		return nil
 	}
 	return score
+}
+
+// A notice without a paired pulse still identifies its performer by name.
+// Persist only the ID of a unique visible player, never the name or a guessed roster.
+func (t *eventPublisher) scorePerformerID(name string) string {
+	t.Lock()
+	defer t.Unlock()
+	var match string
+	for id, entity := range t.entityCache {
+		if id == 0 || entity == nil || entity.EntityInfo == nil || entity.disappearAt != 0 ||
+			entity.Name != name || entity.OwnerId != 0 || !battleRecordPCRace(entity.RaceId) {
+			continue
+		}
+		if match != "" {
+			return ""
+		}
+		match = strconv.FormatUint(id, 10)
+	}
+	return match
 }
 
 func (t *eventPublisher) publishScoreNotice(p *packet.GamePacket) {
@@ -65,6 +116,13 @@ func (t *eventPublisher) publishScoreNotice(p *packet.GamePacket) {
 	if t.scoreSource != 0 && at >= t.scoreSourceAtMs && at-t.scoreSourceAtMs <= 500 {
 		t.lastScore.AttackerId = strconv.FormatUint(t.scoreSource, 10)
 		t.lastScore.ScoreRecipients = t.scoreRecipients
+	} else {
+		t.lastScore.AttackerId = t.scorePerformerID(score.Performer)
+	}
+	if actor, err := strconv.ParseUint(t.lastScore.AttackerId, 10, 64); err == nil && battleScore(score.Name) {
+		if prop := t.activeScoreProp(actor, at); prop != nil {
+			t.lastScore.ScoreCastAtMs = prop.startMs
+		}
 	}
 	t.scoreSource, t.scoreSourceAtMs, t.scorePulseAtMs, t.scoreRecipients = 0, 0, at, nil
 	t.publish(t.lastScore)
@@ -82,15 +140,14 @@ func isScoreEndNotice(msg packet.Message) bool {
 		return false
 	}
 	switch strings.TrimRight(strings.TrimSpace(msg[1].Data().(string)), "。.") {
-	case "演奏效果消失了":
+	case "演奏效果消失了", "演奏的效果消失":
 		return true
 	}
 	return false
 }
 
-// Only the extended performance prop observed with this special score.
-// Ordinary performances share the prop but lack the marker. The prop lifetime
-// describes playing, not the timed attack increase. Never store the score text.
+// The prop only identifies a performance in progress. It cannot confirm a
+// received attack bonus. Never store the score text.
 func scorePerformanceProp(msg packet.Message) (uint64, uint64, bool) {
 	if len(msg) != 33 {
 		return 0, 0, false
@@ -111,7 +168,27 @@ func scorePerformanceProp(msg packet.Message) (uint64, uint64, bool) {
 	}
 	marker := msg[11].Data().(string)
 	actor := msg[27].Data().(uint64)
-	return prop.ID, actor, actor != 0 && strings.HasPrefix(marker, "1830;") && len(marker) > 5
+	// TW performances have different prefixes, and an ordinary performance
+	// can share one of them. Check the extended prop fields together instead.
+	twSpecial := msg[13].Type() == packet.MessageElemTypeInt && msg[13].Data().(uint32) == 2 &&
+		msg[14].Type() == packet.MessageElemTypeShort && msg[14].Data().(uint16) == 0 &&
+		msg[19].Type() == packet.MessageElemTypeByte && msg[19].Data().(uint8) == 60
+	return prop.ID, actor, actor != 0 && len(marker) > 5 && (strings.HasPrefix(marker, "1830;") || twSpecial)
+}
+
+type scoreProp struct {
+	actor                        uint64
+	startMs, endMs, lastRosterMs int64
+}
+
+func (t *eventPublisher) activeScoreProp(actor uint64, at int64) *scoreProp {
+	var active *scoreProp
+	for _, prop := range t.scoreProps {
+		if prop.actor == actor && at >= prop.startMs && at <= prop.endMs && (active == nil || prop.startMs > active.startMs) {
+			active = prop
+		}
+	}
+	return active
 }
 
 func (t *eventPublisher) publishScoreCue(p *packet.GamePacket) {
@@ -119,16 +196,19 @@ func (t *eventPublisher) publishScoreCue(p *packet.GamePacket) {
 	switch p.Op {
 	case 21200:
 		prop, actor, ok := scorePerformanceProp(m)
-		if !ok || t.scoreProps[prop] == actor {
+		if !ok || t.scoreProps[prop] != nil && t.scoreProps[prop].actor == actor {
 			return
 		}
 		if t.scoreProps == nil {
-			t.scoreProps = make(map[uint64]uint64)
+			t.scoreProps = make(map[uint64]*scoreProp)
 		}
 		if len(t.scoreProps) >= 128 {
 			clear(t.scoreProps)
 		}
-		t.scoreProps[prop] = actor
+		start := p.At.UnixMilli()
+		// Bound stale props if the stop packet is missing. Prop duration
+		// never determines the duration of a recipient's attack bonus.
+		t.scoreProps[prop] = &scoreProp{actor: actor, startMs: start, endMs: start + int64(m[32].Data().(uint32)) + 500}
 		// A new performance must have its own confirmed application.
 		if t.lastScore != nil && t.lastScore.AttackerId == strconv.FormatUint(actor, 10) {
 			t.scorePulseAtMs = 0
@@ -139,7 +219,8 @@ func (t *eventPublisher) publishScoreCue(p *packet.GamePacket) {
 			return
 		}
 		prop := m[0].Data().(uint64)
-		if actor := t.scoreProps[prop]; actor != 0 {
+		if state := t.scoreProps[prop]; state != nil {
+			actor := state.actor
 			delete(t.scoreProps, prop)
 			if t.lastScore != nil && t.lastScore.AttackerId == strconv.FormatUint(actor, 10) {
 				t.scorePulseAtMs = 0
@@ -147,8 +228,8 @@ func (t *eventPublisher) publishScoreCue(p *packet.GamePacket) {
 			t.publish(&event.EventMusicPerformance{EventCharacterConditionEnable: scoreBase(p, actor), ScoreCue: "stop"})
 		}
 	case 37011:
-		// The first pulse is paired with an explicit system notice. Subsequent
-		// pulses renew that same application without repeating the notice.
+		// A roster describes the recipients of this pulse only. The recorder
+		// can be out of range or join partway through the same performance.
 		if len(m) < 3 || t.localEntityId == 0 || p.Id == 0 || !bossSkillMessageTypes(m[:2], packet.MessageElemTypeInt, packet.MessageElemTypeByte) ||
 			m[0].Data().(uint32) != 21 || m[1].Data().(uint8) != 7 {
 			return
@@ -168,23 +249,34 @@ func (t *eventPublisher) publishScoreCue(p *packet.GamePacket) {
 				included = true
 			}
 		}
-		if !included {
+		if len(recipients) == 0 {
 			return
 		}
 		at := p.At.UnixMilli()
+		prop := t.activeScoreProp(p.Id, at)
+		if !included {
+			// Without a local notice require the matching special prop and
+			// a real recipient list. Never touch the local reminder or timer.
+			if prop == nil || prop.lastRosterMs != 0 && at-prop.lastRosterMs < 1000 {
+				return
+			}
+			prop.lastRosterMs = at
+			base := scoreBase(p, p.Id)
+			base.AttackerId = base.Id
+			t.publish(&event.EventMusicPerformance{
+				EventCharacterConditionEnable: base, ScoreCastAtMs: prop.startMs, ScoreRecipients: recipients,
+			})
+			return
+		}
 		t.scoreSource, t.scoreSourceAtMs, t.scoreRecipients = p.Id, at, recipients
 		last := t.lastScore
 		if last == nil || last.Id != strconv.FormatUint(t.localEntityId, 10) || last.AttackerId != strconv.FormatUint(p.Id, 10) ||
 			!battleScore(last.Score.Name) || t.scorePulseAtMs == 0 || at-t.scorePulseAtMs < 1000 || at-t.scorePulseAtMs > scoreDurationMs {
 			return
 		}
-		for _, actor := range t.scoreProps {
-			if actor != p.Id {
-				continue
-			}
+		if prop != nil {
 			t.scorePulseAtMs = at
 			t.publish(&event.EventMusicPerformance{EventCharacterConditionEnable: scoreBase(p, t.localEntityId), ScoreRefreshForMs: last.AtMs, ScoreRecipients: recipients})
-			break
 		}
 	}
 }

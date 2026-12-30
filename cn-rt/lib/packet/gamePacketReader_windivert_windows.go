@@ -56,15 +56,13 @@ func (t *GameServerPacketReader) readWinDivertPacketLoop(handle winDivertReceive
 	decodedLayers := make([]gopacket.LayerType, 0, 4)
 	packetBuffer := make([]byte, winDivertPacketBufferSize)
 
-	baseSeq := uint32(0)
-	stream := tcpStreamBuffer{}
-	flow := ""
+	stream := gameCaptureStream{}
 	serverScope := ""
 	clientIPSeen := make(map[string]struct{})
 
 	forward := func(parts []gamePacketPayload) {
 		for _, p := range parts {
-			p.relSeq -= baseSeq
+			p.relSeq -= stream.baseSeq
 			p.connectionEpoch = connectionEpoch
 			p.serverScope = serverScope
 			ch <- p
@@ -106,7 +104,14 @@ func (t *GameServerPacketReader) readWinDivertPacketLoop(handle winDivertReceive
 				break
 			}
 		}
-		if !hasTCP || len(tcp.Payload) < 1 {
+		if !hasTCP {
+			continue
+		}
+		packetFlow := fmt.Sprintf("%s:%d>%s:%d", ip4.SrcIP, tcp.SrcPort, ip4.DstIP, tcp.DstPort)
+		if tcp.SYN {
+			stream.syn(packetFlow)
+		}
+		if len(tcp.Payload) < 1 {
 			continue
 		}
 		t.livePayloadCount.Add(1)
@@ -118,26 +123,17 @@ func (t *GameServerPacketReader) readWinDivertPacketLoop(handle winDivertReceive
 			logger.Printf("WinDivert detected client ip %v", dstIP)
 		}
 
-		serverScope = ip4.SrcIP.String()
-		packetFlow := fmt.Sprintf("%s:%d>%s:%d", ip4.SrcIP, tcp.SrcPort, ip4.DstIP, tcp.DstPort)
-		if flow != packetFlow {
-			switchingConnection := flow != ""
-			if flow != "" {
-				connectionEpoch = t.connectionEpoch.Add(1)
-			}
-			flow = packetFlow
-			stream = tcpStreamBuffer{}
-			baseSeq = tcp.Seq
-			if switchingConnection && len(tcp.Payload) == 4 {
-				stream.initialized = true
-				stream.next = tcp.Seq + 4
-				continue
-			}
+		parts, switched := stream.push(packetFlow, tcp.Seq, tcp.Payload, capturedAt, capturedAt)
+		if switched {
+			connectionEpoch = t.connectionEpoch.Add(1)
 		}
-		forward(stream.pushObserved(tcp.Seq, tcp.Payload, capturedAt, capturedAt))
+		if len(parts) > 0 {
+			serverScope = ip4.SrcIP.String()
+		}
+		forward(parts)
 	}
 
 	// Preserve real gap boundaries when the capture source stops.
-	forward(stream.finish())
+	forward(stream.tcp.finish())
 	logger.Println("WinDivert receive loop exited")
 }

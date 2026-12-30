@@ -429,7 +429,7 @@ func (s *liveBattleIndex) observe(e event.IEvent) {
 	case *event.EventMusicPerformance:
 		// Preserve recent pre-fight notices across a live window change.
 		// Their original timestamps are history, never active conditions.
-		if v.Score != nil || v.ScoreEndForMs > 0 || v.ScoreRefreshForMs > 0 {
+		if v.Score != nil || v.ScoreCastAtMs > 0 || v.ScoreEndForMs > 0 || v.ScoreRefreshForMs > 0 {
 			copy := *v
 			copy.Sequence = 0
 			s.retainKpi(v.Id, &copy)

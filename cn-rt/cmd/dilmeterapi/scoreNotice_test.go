@@ -52,6 +52,97 @@ func TestScoreNoticeRecordsOnlyPersonalConfirmedEffect(t *testing.T) {
 	}
 }
 
+func TestRegionalBattleScoreNotices(t *testing.T) {
+	parse := func(text string) *event.ScoreEffect {
+		return parseScoreNotice(packet.Message{packet.NewMessageElemByte(4), packet.NewMessageElemString(text)})
+	}
+	for _, name := range []string{"戰場上的狂吼", "戰場的狂吼", "戰場的震懾"} {
+		// Synthetic variants. A localized name must also enable renewals and the timer.
+		for _, text := range []string{
+			"隊友演奏的「" + name + "」響徹在我軍戰場上。\n最大攻擊力增加34%。\n最小攻擊力增加34%。",
+			"隊友所演奏的『" + name + "』在戰場上迴響.\r\n最小攻擊力增加 34%.\r\n最大攻擊力增加 34％.",
+		} {
+			score := parse(text)
+			if score == nil || score.Performer != "隊友" || score.Name != name || !battleScore(score.Name) ||
+				score.MaxAttackPercent != 34 || score.MinAttackPercent != 34 {
+				t.Fatalf("unrecognized regional score %q: %+v", name, score)
+			}
+		}
+	}
+	for _, text := range []string{
+		"隊友天籟之音的戰場的序曲發出迴響.\n最小攻擊力增加95.82%.\n最大攻擊力增加 95.82%.\n暴擊率增加 46.47%.",
+		"隊友演奏的「戰場的序曲」在戰場上迴響.\n最大攻擊力增加 34%.",
+		"隊友演奏的「戰場上的狂吼」在戰場上迴響.\n最小攻擊力增加 34%.",
+		"隊友演奏的「戰場上的狂吼」在戰場上迴響.\n最大攻擊力增加 0%.",
+	} {
+		if parse(text) != nil {
+			t.Fatalf("unconfirmed effect accepted: %q", text)
+		}
+	}
+}
+
+func TestTWBattleScoreApplicationAndEnd(t *testing.T) {
+	p := newSkillTestPublisher()
+	p.localEntityId = 10
+	p.lastSentEventAt = time.Now().Add(time.Second)
+	const applied = "範例隊友 向敵軍演奏非常響亮的戰場上的狂吼.\n最大攻擊力增加了 35% .\n最小攻擊力增加了 35% .\n"
+	notice := func(at int64, text string) {
+		p.publishScoreNotice(&packet.GamePacket{Op: packet.OpcodeNotice, Id: 10, At: time.UnixMilli(at),
+			Msg: packet.Message{packet.NewMessageElemByte(4), packet.NewMessageElemString(text)}})
+	}
+	notice(98000, strings.Replace(applied, "戰場上的狂吼", "戰場的序曲", 1))
+	notice(99000, strings.Replace(applied, "35%", "35", 1))
+	p.publishScoreCue(&packet.GamePacket{Op: 37011, Id: 20, At: time.UnixMilli(100020),
+		Msg: packet.Message{packet.NewMessageElemInt(21), packet.NewMessageElemByte(7),
+			packet.NewMessageElemLong(20), packet.NewMessageElemLong(10), packet.NewMessageElemLong(30)}})
+	notice(100021, applied)
+	notice(100022, applied)
+	notice(110000, "戰場的序曲 效果消失.")
+	notice(120042, "演奏的效果消失.")
+	if len(p.pendingEvents) != 2 {
+		t.Fatalf("expected only application and expiry, got %d events", len(p.pendingEvents))
+	}
+	start, end := p.pendingEvents[0].(*event.EventMusicPerformance), p.pendingEvents[1].(*event.EventMusicPerformance)
+	if start.Score == nil || *start.Score != (event.ScoreEffect{Performer: "範例隊友", Name: "戰場上的狂吼", MaxAttackPercent: 35, MinAttackPercent: 35}) ||
+		start.Id != "10" || start.AttackerId != "20" || strings.Join(start.ScoreRecipients, ",") != "20,10,30" ||
+		end.ScoreEndForMs != start.AtMs || end.AtMs-start.AtMs != 20021 {
+		t.Fatal("TW notice must retain the actual performer, recipients and duration")
+	}
+}
+
+func TestScoreNoticeAttributionWithoutRoster(t *testing.T) {
+	p := newSkillTestPublisher()
+	p.localEntityId = 10
+	p.lastSentEventAt = time.Now().Add(time.Second)
+	notice := func(at int64) *event.EventMusicPerformance {
+		p.publishScoreNotice(&packet.GamePacket{Op: packet.OpcodeNotice, At: time.Unix(at, 0), Id: 10,
+			Msg: packet.Message{packet.NewMessageElemByte(4), packet.NewMessageElemString("队友演奏的“战场的震慑”响彻在我军战场上。\n最大攻击力增加34%。")}})
+		return p.pendingEvents[len(p.pendingEvents)-1].(*event.EventMusicPerformance)
+	}
+	for _, actor := range []*packet.EntityInfo{
+		{Id: 20, Name: "队友", RaceId: 8001},
+		{Id: 21, Name: "队友", RaceId: 8001, OwnerId: 20},
+		{Id: 22, Name: "队友", RaceId: 7601},
+	} {
+		p.entityCache.add(actor, time.Unix(99, 0))
+	}
+	first := notice(100)
+	if first.AttackerId != "20" || first.Id != "10" || len(first.ScoreRecipients) != 0 {
+		t.Fatal("unique performer should be recorded without inferring any other recipients")
+	}
+	if raw, err := json.Marshal(first); err != nil || strings.Contains(string(raw), "队友") {
+		t.Fatal("performer names must stay out of the event log")
+	}
+	p.entityCache.add(&packet.EntityInfo{Id: 30, Name: "队友", RaceId: 9001}, time.Unix(101, 0))
+	if notice(130).AttackerId != "" {
+		t.Fatal("ambiguous name assigned to a performer")
+	}
+	p.entityCache.disappear(20, time.Unix(131, 0))
+	if notice(160).AttackerId != "30" {
+		t.Fatal("departed player blocked unique attribution")
+	}
+}
+
 func TestScoreNoticeCheckpointRetainsRecentHistoryOnly(t *testing.T) {
 	s := &liveBattleIndex{actors: make(map[string]*liveBattleActorState)}
 	s.observe(&event.EventLocalEntity{EventBase: event.EventBase{EventId: event.EventIdLocalEntity, Id: "10"}})
@@ -199,6 +290,55 @@ func testScoreProp(id, actor uint64, sheet string) packet.Message {
 	return m
 }
 
+func TestTWScoreRosterBeforeLocalNotice(t *testing.T) {
+	p := newSkillTestPublisher()
+	p.localEntityId = 10
+	p.lastSentEventAt = time.Now().Add(time.Second)
+	prop := testScoreProp(5, 20, "3010;synthetic")
+	prop[13], prop[14], prop[19] = packet.NewMessageElemInt(11), packet.NewMessageElemShort(1), packet.NewMessageElemByte(100)
+	p.publishScoreCue(&packet.GamePacket{Op: 21200, At: time.Unix(98, 0), Msg: prop})
+	if len(p.pendingEvents) != 0 {
+		t.Fatal("a shared prefix on an ordinary prop should not start a special score")
+	}
+	prop[13], prop[14], prop[19] = packet.NewMessageElemInt(2), packet.NewMessageElemShort(0), packet.NewMessageElemByte(60)
+	p.publishScoreCue(&packet.GamePacket{Op: 21200, At: time.Unix(100, 0), Msg: prop})
+	pulse := func(at int64, member uint64) {
+		p.publishScoreCue(&packet.GamePacket{Op: 37011, Id: 20, At: time.Unix(at, 0),
+			Msg: packet.Message{packet.NewMessageElemInt(21), packet.NewMessageElemByte(7),
+				packet.NewMessageElemLong(20), packet.NewMessageElemLong(member)}})
+	}
+	pulse(110, 30)
+	pulse(110, 30)
+	if len(p.pendingEvents) != 2 || p.pendingEvents[0].(*event.EventMusicPerformance).ScoreCue != "start" || p.lastScore != nil {
+		t.Fatal("a roster excluding the local player must not generate a personal application")
+	}
+	roster := p.pendingEvents[1].(*event.EventMusicPerformance)
+	if roster.Score != nil || roster.ScoreCastAtMs != 100000 || roster.AtMs != 110000 ||
+		roster.AttackerId != "20" || strings.Join(roster.ScoreRecipients, ",") != "20,30" {
+		t.Fatal("missing performer or exact team-only recipients")
+	}
+	index := &liveBattleIndex{actors: make(map[string]*liveBattleActorState)}
+	index.observe(&event.EventLocalEntity{EventBase: event.EventBase{EventId: event.EventIdLocalEntity, Id: "10"}})
+	index.observe(roster)
+	seed, err := index.checkpoint(115)
+	if err != nil || !strings.Contains(string(seed), `"ScoreCastAtMs":100000`) ||
+		!strings.Contains(string(seed), `"ScoreRecipients":["20","30"]`) || strings.Contains(string(seed), `"Score":`) {
+		t.Fatalf("checkpoint must preserve the team pulse without creating a personal bonus: %s (%v)", seed, err)
+	}
+	pulse(120, 10)
+	p.publishScoreNotice(&packet.GamePacket{Op: packet.OpcodeNotice, Id: 10, At: time.Unix(120, 0),
+		Msg: packet.Message{packet.NewMessageElemByte(4), packet.NewMessageElemString("隊友 向敵軍演奏非常響亮的戰場上的狂吼.\n最大攻擊力增加了 35% .\n最小攻擊力增加了 35% .\n")}})
+	pulse(130, 10)
+	if len(p.pendingEvents) != 4 || p.pendingEvents[2].(*event.EventMusicPerformance).ScoreCastAtMs != roster.ScoreCastAtMs ||
+		p.pendingEvents[3].(*event.EventMusicPerformance).ScoreRefreshForMs != 120000 {
+		t.Fatal("renewal must reference the confirmed application")
+	}
+	pulse(170, 30)
+	if len(p.pendingEvents) != 4 {
+		t.Fatal("an expired prop cannot qualify more recipients")
+	}
+}
+
 func TestScoreCuesAndMatchedPulses(t *testing.T) {
 	pub := newSkillTestPublisher()
 	pub.localEntityId = 10
@@ -229,14 +369,16 @@ func TestScoreCuesAndMatchedPulses(t *testing.T) {
 	notice(110060, applied)
 	pulse(20, 10, 110061)
 	pulse(20, 30, 120000)
+	pulse(30, 40, 120001) // no matching special performance
 	pulse(30, 10, 120010)
 	pulse(20, 10, 120115)
 	pulse(20, 10, 130210)
 	cue(21201, 0, 133200, packet.Message{packet.NewMessageElemLong(5)})
+	pulse(20, 30, 140100) // the performer stopped
 	pulse(20, 10, 140300)
 	notice(150215, end)
 	notice(150218, end)
-	if len(pub.pendingEvents) != 6 {
+	if len(pub.pendingEvents) != 7 {
 		t.Fatalf("got %d events", len(pub.pendingEvents))
 	}
 	var rows []*event.EventMusicPerformance
@@ -244,11 +386,13 @@ func TestScoreCuesAndMatchedPulses(t *testing.T) {
 		rows = append(rows, e.(*event.EventMusicPerformance))
 	}
 	if rows[0].ScoreCue != "start" || rows[0].Id != "20" || rows[1].AttackerId != "20" || rows[1].Id != "10" ||
-		rows[2].ScoreRefreshForMs != 110060 || rows[3].ScoreRefreshForMs != 110060 || rows[4].ScoreCue != "stop" ||
-		rows[5].ScoreEndForMs != 110060 || rows[5].AtMs-rows[3].AtMs != 20005 {
+		rows[1].ScoreCastAtMs != 100000 || rows[2].ScoreCastAtMs != 100000 || rows[2].Score != nil ||
+		rows[2].ScoreRefreshForMs != 0 || strings.Join(rows[2].ScoreRecipients, ",") != "20,30" ||
+		rows[3].ScoreRefreshForMs != 110060 || rows[4].ScoreRefreshForMs != 110060 || rows[5].ScoreCue != "stop" ||
+		rows[6].ScoreEndForMs != 110060 || rows[6].AtMs-rows[4].AtMs != 20005 {
 		t.Fatal("bad lifecycle")
 	}
-	for _, row := range rows[1:4] {
+	for _, row := range []*event.EventMusicPerformance{rows[1], rows[3], rows[4]} {
 		if len(row.ScoreRecipients) != 2 || row.ScoreRecipients[0] != "20" || row.ScoreRecipients[1] != "10" {
 			t.Fatal("lost per-pulse recipients")
 		}

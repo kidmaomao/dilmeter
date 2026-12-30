@@ -60,7 +60,8 @@ func replayWinDivert(t *testing.T, packets [][]byte) []gamePacketPayload {
 func TestWinDivertReordersAndDeduplicatesCapture(t *testing.T) {
 	// Real raw-IP decoding and reusable receive buffers, including a partial
 	// retransmission that closes a gap behind the queue's former FIFO head.
-	var packets [][]byte
+	start := captureTestFrame(0)
+	packets := [][]byte{testWinDivertPacket(t, "198.51.100.1", 100-uint32(len(start)), start)}
 	for _, p := range []struct {
 		seq  uint32
 		data string
@@ -74,13 +75,17 @@ func TestWinDivertReordersAndDeduplicatesCapture(t *testing.T) {
 		}
 		got = append(got, p.data...)
 	}
-	if string(got) != "abcdefghij" {
+	if !bytes.Equal(got, append(start, "abcdefghij"...)) {
 		t.Fatalf("got %q", got)
 	}
 }
 
 func TestWinDivertBeyondOldQueueLimit(t *testing.T) {
-	packets := [][]byte{testWinDivertPacket(t, "198.51.100.1", 0, []byte{0})}
+	start := captureTestFrame(0)
+	packets := [][]byte{
+		testWinDivertPacket(t, "198.51.100.1", -uint32(len(start)), start),
+		testWinDivertPacket(t, "198.51.100.1", 0, []byte{0}),
+	}
 	for i := 300; i >= 2; i-- {
 		packets = append(packets, testWinDivertPacket(t, "198.51.100.1", uint32(i), []byte{byte(i)}))
 	}
@@ -96,19 +101,22 @@ func TestWinDivertBeyondOldQueueLimit(t *testing.T) {
 	for i := range want {
 		want[i] = byte(i)
 	}
-	if !bytes.Equal(got, want) {
+	if !bytes.Equal(got, append(start, want...)) {
 		t.Fatalf("got %d bytes, want %d in sequence order", len(got), len(want))
 	}
 }
 
 func TestWinDivertConnectionChangeDiscardsOldPendingData(t *testing.T) {
+	old, next := captureTestFrame(1), captureTestFrame(2)
 	parts := replayWinDivert(t, [][]byte{
-		testWinDivertPacket(t, "198.51.100.1", 100, []byte("ab")),
-		testWinDivertPacket(t, "198.51.100.1", 104, []byte("old")),
+		testWinDivertPacket(t, "198.51.100.1", 100, old),
+		testWinDivertPacket(t, "198.51.100.1", 125, []byte("old")),
+		testWinDivertPacket(t, "198.51.100.3", 600, []byte("auxiliary")),
 		// Same ports and next expected sequence, but a different server address.
-		testWinDivertPacket(t, "198.51.100.2", 102, []byte("new")),
+		testWinDivertPacket(t, "198.51.100.2", 123, next),
 	})
-	if len(parts) != 2 || string(parts[1].data) != "new" || parts[1].relSeq != 0 || parts[1].connectionEpoch != 2 {
+	if len(parts) != 2 || !bytes.Equal(parts[1].data, next) || parts[1].relSeq != 0 ||
+		parts[1].connectionEpoch != 2 || parts[1].serverScope != "198.51.100.2" {
 		t.Fatalf("old connection contaminated new capture: %+v", parts)
 	}
 }

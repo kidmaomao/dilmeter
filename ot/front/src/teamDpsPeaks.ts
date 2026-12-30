@@ -29,6 +29,7 @@ export interface PeakEffect {
 export interface DpsPeak {
     id: string; point: TeamDpsPoint; title: string; contributions: PeakContribution[];
     effects: PeakEffect[]; damage: number; previousDps?: number;
+    scoreCoverage?: { players: number; hits: number; damage: number; estimated: boolean };
 }
 
 // Names and mappings are from the bundled CN resource and the existing
@@ -102,6 +103,8 @@ export function explainDpsPeak(point: TeamDpsPoint, players: readonly PeakPlayer
     const contributions = new Map<string, PeakContribution>();
     const previous = new Map<string, number>();
     const effects = new Map<string, PeakEffect>();
+    const scorePlayers = new Set<string>();
+    let scoreHits = 0, scoreDamage = 0, scoreEstimated = false;
     const actions = (context.actions ?? []).filter(a => !a.IsFallback && SUPPORT_SKILLS[a.SkillId]);
     let damage = 0, previousDamage = 0;
     for (const player of players) {
@@ -129,8 +132,16 @@ export function explainDpsPeak(point: TeamDpsPoint, players: readonly PeakPlayer
             row.damage += hit.Damage; row.hits++; contributions.set(key, row);
             const ms = hit.AtMs || hit.At * 1000;
             const score = scores.find(item => item.start <= ms / 1000 && ms / 1000 < item.end);
-            if (score) coveredHit('score', score.sourceId, score.start, hit,
-                score.fromRoster ? '按生效名单推算' : score.estimated ? '结束时间估算' : undefined);
+            if (score) {
+                // Use the same single matching window as the per-player details.
+                // Several sources can cover one player during the same peak.
+                scorePlayers.add(player.entityId);
+                scoreHits++;
+                scoreDamage += hit.Damage;
+                scoreEstimated ||= score.estimated || score.fromRoster;
+                coveredHit('score', score.sourceId, score.start, hit,
+                    score.fromRoster ? '按生效名单推算' : score.estimated ? '结束时间估算' : undefined);
+            }
             const power = awakeningAt(hit, ms);
             if (power) {
                 const selfUse = !power.sourceId && actions.some(a => a.Id === player.entityId && a.SkillId === 58014 && Math.abs(a.At - power.start) <= 1);
@@ -175,6 +186,7 @@ export function explainDpsPeak(point: TeamDpsPoint, players: readonly PeakPlayer
         if (from > startAt) row.increase = row.damage - (previous.get(`${row.actorId}:${row.skillId}`) ?? 0);
     }
     return { id: String(point.custom.elapsed), point, title: rows[0]?.name ?? '伤害峰值', contributions: rows, damage,
+        scoreCoverage: scoreHits ? { players: scorePlayers.size, hits: scoreHits, damage: scoreDamage, estimated: scoreEstimated } : undefined,
         previousDps: from > startAt ? previousDamage / (from - previousFrom) : undefined,
         effects: [...effects.values()].sort((a,b) => Number(prominentEffect(b))-Number(prominentEffect(a)) || Number(b.newlyApplied)-Number(a.newlyApplied) || b.at-a.at || a.name.localeCompare(b.name)) };
 }

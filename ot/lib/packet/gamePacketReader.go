@@ -70,6 +70,7 @@ const pcapQueueSize = 100
 const pcapBufferSize = 32 * 1024 * 1024
 const pcapPromisc = true
 const packetQueueSize = 100
+const maxGamePacketSize = 0x100_0000
 
 var ErrTooShortPacket = errors.New("too short packet")
 
@@ -384,12 +385,10 @@ func (t *GameServerPacketReader) readPacketLoop(handle *pcap.Handle, ch chan<- g
 	}
 	packetLayers := []gopacket.LayerType(nil)
 
-	baseSeq := uint32(0)
-	stream := tcpStreamBuffer{}
-	flow := ""
+	stream := gameCaptureStream{}
 	forward := func(parts []gamePacketPayload) {
 		for _, p := range parts {
-			p.relSeq -= baseSeq
+			p.relSeq -= stream.baseSeq
 			p.connectionEpoch = connectionEpoch
 			p.liveCapture = liveCapture
 			ch <- p
@@ -436,12 +435,15 @@ func (t *GameServerPacketReader) readPacketLoop(handle *pcap.Handle, ch chan<- g
 			continue
 		}
 
-		if i == 0 {
-			baseSeq = tcp.Seq
-		}
-
 		for _, layer := range packetLayers {
-			if layer != layers.LayerTypeTCP || len(tcp.Payload) < 1 {
+			if layer != layers.LayerTypeTCP {
+				continue
+			}
+			packetFlow := fmt.Sprintf("%s:%d>%s:%d", ip4.SrcIP, tcp.SrcPort, ip4.DstIP, tcp.DstPort)
+			if tcp.SYN {
+				stream.syn(packetFlow)
+			}
+			if len(tcp.Payload) < 1 {
 				continue
 			}
 
@@ -457,22 +459,11 @@ func (t *GameServerPacketReader) readPacketLoop(handle *pcap.Handle, ch chan<- g
 				logger.Printf("detected client ip %v", dstIP)
 			}
 
-			packetFlow := fmt.Sprintf("%s:%d>%s:%d", ip4.SrcIP, tcp.SrcPort, ip4.DstIP, tcp.DstPort)
-			if flow != packetFlow {
-				switchingConnection := flow != ""
-				if flow != "" {
-					connectionEpoch = t.connectionEpoch.Add(1)
-				}
-				flow = packetFlow
-				stream = tcpStreamBuffer{}
-				baseSeq = tcp.Seq
-				if switchingConnection && len(tcp.Payload) == 4 {
-					stream.initialized = true
-					stream.next = tcp.Seq + 4
-					continue
-				}
+			parts, switched := stream.push(packetFlow, tcp.Seq, tcp.Payload, ci.Timestamp)
+			if switched {
+				connectionEpoch = t.connectionEpoch.Add(1)
 			}
-			forward(stream.push(tcp.Seq, tcp.Payload, ci.Timestamp))
+			forward(parts)
 		}
 
 		if !liveCapture && i&((1<<10)-1) == 0 {
@@ -481,7 +472,7 @@ func (t *GameServerPacketReader) readPacketLoop(handle *pcap.Handle, ch chan<- g
 	}
 
 	// Offline EOF: recover remaining complete regions, preserving gap boundaries.
-	forward(stream.finish())
+	forward(stream.tcp.finish())
 }
 
 func (t *GameServerPacketReader) Close() {
@@ -527,7 +518,7 @@ func parseGamePacket(data []byte, at time.Time) (*GamePacket, int, error) {
 	length := le.Uint32(data[1:5])
 	flag := data[5]
 
-	if length == 0 || length > 0x100_0000 {
+	if length == 0 || length > maxGamePacketSize {
 		return nil, 0, fmt.Errorf("invalid packet length %v", length)
 	}
 	if flag > 4 {

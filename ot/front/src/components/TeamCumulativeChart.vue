@@ -73,6 +73,12 @@
                         <span>{{ $ui("窗口 ") }}{{ $ui(formatElapsed(activePeak.point.custom.from)) }}–{{ $ui(formatElapsed(activePeak.point.custom.to)) }}</span>
                         <span v-if="activePeak.previousDps !== undefined">{{ $ui("前一窗口 ") }}{{ $ui(formatCompact(activePeak.previousDps)) }}{{ $ui("/秒") }}</span>
                     </header>
+                    <div v-if="activePeak.scoreCoverage" class="peak-score">
+                        <strong>{{ $ui("战场的震慑") }}</strong>
+                        <span>{{ $ui("覆盖") }} {{ activePeak.scoreCoverage.players }} {{ $ui("人") }} · {{ activePeak.scoreCoverage.hits }} {{ $ui("次命中") }}</span>
+                        <span>{{ $ui("覆盖期间伤害") }} {{ activePeak.scoreCoverage.damage.toLocaleString() }}</span>
+                        <small v-if="activePeak.scoreCoverage.estimated">{{ $ui("含估算") }}</small>
+                    </div>
                     <div class="peak-columns">
                         <div>
                             <h4>{{ $ui("主要伤害技能 ") }}<small>{{ $ui("按本窗口伤害排序") }}</small></h4>
@@ -457,6 +463,8 @@ const PALETTE = ["#8ee000", "#31a9ff", "#ffb43c", "#cf72ff", "#ff5b65", "#38d0b2
 .peak-detail { padding: 14px; border: 1px solid var(--ui-theme-border, #555); background: var(--ui-theme-surface, #171917); }
 .peak-detail header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; }
 .peak-detail header strong { font-size: 14px; }
+.peak-score { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 10px; font-size: 12px; }
+.peak-score strong { color: var(--ui-color-accent, #ffcf70); }
 .peak-detail header span, .peak-analysis small, .peak-detail p { color: var(--ui-theme-muted, #aaa); }
 .peak-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 16px; }
 .peak-columns h4 { margin: 0 0 10px; font-size: 12px; }.peak-columns h4 small { margin-left: 5px; font-weight: 400; }

@@ -14,7 +14,7 @@ export type ScoreEffect = {
 
 type ScorePulse = { atMs: number; recipients: string[] };
 export type MusicPerformance = Omit<eventCharacterConditionEnable, "EventId"> & {
-    EndedAt?: number; Score?: ScoreEffect; ScorePulses?: ScorePulse[];
+    EndedAt?: number; Score?: ScoreEffect; ScorePulses?: ScorePulse[]; ScoreCastAtMs?: number;
 };
 export const musicConditionIds = [680, 192, 193];
 
@@ -68,8 +68,20 @@ export function recordMusicPerformance(event: eventBase, performances: MusicPerf
         }
         return;
     }
-    if (event.EventId === eventIdMusicPerformance && condition.Score) {
+    if (event.EventId === eventIdMusicPerformance && (condition.Score || condition.ScoreCastAtMs)) {
         const { Score, Id, At, AtMs } = condition;
+        const atMs = AtMs || At * 1000;
+        const row: MusicPerformance = { Id, At, AtMs, CCId: 0, AttackerId: condition.AttackerId || "", DisableAt: 0 };
+        const cast = condition.ScoreCastAtMs;
+        if (cast && Number.isSafeInteger(cast) && cast > 0 && cast <= atMs) row.ScoreCastAtMs = cast;
+        const pulses = recipientsAt(atMs, condition.ScoreRecipients);
+        if (pulses.length) row.ScorePulses = pulses;
+        if (!Score) {
+            // The recorder was not a recipient. Never invent a personal
+            // application, a percentage, or an implicit target for the caster.
+            if (row.ScoreCastAtMs && Id && Id !== "0" && Id === row.AttackerId && pulses.length) performances.push(row);
+            return;
+        }
         if (typeof Score.Name !== "string" || !Score.Name || !Number.isFinite(Score.MaxAttackPercent) || Score.MaxAttackPercent <= 0) return;
         const verified: ScoreEffect = { Name: Score.Name, MaxAttackPercent: Score.MaxAttackPercent };
         if (Score.MinAttackPercent && Number.isFinite(Score.MinAttackPercent)) verified.MinAttackPercent = Score.MinAttackPercent;
@@ -81,9 +93,7 @@ export function recordMusicPerformance(event: eventBase, performances: MusicPerf
             }
         }
         if (Score.EndedAtMs && Number.isSafeInteger(Score.EndedAtMs) && Score.EndedAtMs > last) verified.EndedAtMs = Score.EndedAtMs;
-        const row: MusicPerformance = { Id, At, AtMs, CCId: 0, AttackerId: condition.AttackerId || "", DisableAt: 0, Score: verified };
-        const pulses = recipientsAt(AtMs || At * 1000, condition.ScoreRecipients);
-        if (pulses.length) row.ScorePulses = pulses;
+        row.Score = verified;
         performances.push(row);
         return;
     }
@@ -96,13 +106,14 @@ export function endMusicPerformances(performances: MusicPerformance[], at: numbe
     for (const performance of performances) {
         if (performance.At > at || (actorId && performance.Id !== actorId && performance.AttackerId !== actorId)) continue;
         // Losing sight of the performer does not remove the received attack bonus.
-        if (performance.Score && actorId && performance.Id !== actorId) continue;
+        if (actorId && performance.ScoreCastAtMs && !performance.Score) continue;
+        if (actorId && performance.Score && performance.Id !== actorId) continue;
         performance.EndedAt = Math.min(performance.EndedAt ?? Infinity, at);
     }
 }
 
 export function musicPerformanceExpiry(performance: MusicPerformance): number | null {
-    if (performance.Score) return null;
+    if (performance.Score || performance.ScoreCastAtMs) return null;
     const expiry = resolveBuffExpiresAt(performance);
     return performance.EndedAt === undefined ? expiry : Math.min(expiry ?? Infinity, performance.EndedAt);
 }
@@ -110,7 +121,7 @@ export function musicPerformanceExpiry(performance: MusicPerformance): number | 
 export function musicPerformanceInSession(performance: MusicPerformance, start: number, end: number): boolean {
     if (performance.At > end) return false;
     if (performance.At >= start) return true;
-    if (performance.Score) return battleScoreWindows([performance]).some(window => window.end > start);
+    if (performance.Score || performance.ScoreCastAtMs) return battleScoreWindows([performance]).some(window => window.end > start);
     const expiry = musicPerformanceExpiry(performance);
     // Only carry a preparatory performance while its recorded duration still
     // reaches this fight; unknown-duration and expired older casts stay out.
